@@ -41,8 +41,8 @@ SKY_TARGET = 2.0 / 255.0   # the sky's median at the black point
 _M4 = {"baseLift": 0.45, "bgNeutral": 1, "clarity": 0.1, "containWhites": 1, "coronaLevel": 0.62,
        "detailGain": 1.3, "detailScale": 1, "discSoft": 12, "earthShine": 0.3, "envGamma": 1.1,
        "finalDark": 0.2, "finalLight": 0, "finalMid": 0.35, "finalNoise": 6, "fnCompress": 0.9,
-       "fnMix": 0.4, "hillBase": 0, "hillDenoise": 0, "hillGain": 0.02, "hillLogK": 4, "hillMix": 0.22,
-       "hillZone": 0.3, "hillZoneR": 2, "hlCompress": 1, "hlDesat": 0, "innerDenoise": 0.4,
+       "fnMix": 0.4, "pconvBase": 0, "pconvDenoise": 0, "pconvGain": 0.02, "pconvLogK": 4, "pconvMix": 0.22,
+       "pconvZone": 0.3, "pconvZoneR": 2, "hlCompress": 1, "hlDesat": 0, "innerDenoise": 0.4,
        "innerDim": 0, "innerMix": 0.21, "mgnContrast": 0.0, "moonColour": 0.305,
        "moonCurve": [[0, 0], [1, 1]], "moonHueB": 1.0, "moonHueG": 0.766, "moonHueR": 0.696,
        "outGamma": 1.058, "pelGain": 0, "promChroma": 0, "promDetail": 0.7, "promFade": 1,
@@ -52,8 +52,8 @@ _M4 = {"baseLift": 0.45, "bgNeutral": 1, "clarity": 0.1, "containWhites": 1, "co
        "skyLevel": 0.093, "smoothing": 0.25, "structure": 0.4,
        "toneCurve": [[0, 0], [0.25, 0.42], [0.5, 0.7], [0.75, 0.88], [1, 1]], "bgBlack": 0.1,
        "discLevel": 0.209, "warm": [1.399, 1.041], "innerDetail": 0, "bandDetail": 2.2,
-       "hill0": 0.0, "hill1": 1.0, "hill2": 1.0, "hill3": 0.7, "hill4": 0.4, "bandCoarse": 0.0}
-# fnMix, hillMix and innerMix off as well (2026-11-19): those three layers
+       "pconv0": 0.0, "pconv1": 1.0, "pconv2": 1.0, "pconv3": 0.7, "pconv4": 0.4, "bandCoarse": 0.0}
+# fnMix, pconvMix and innerMix off as well (2026-11-19): those three layers
 # carried most of the grain into the picture. Measured at full size on the
 # thin test set (fine-grain spread, levels of 255, at 1.2 R / 1.4 R / sky):
 # 17.5 / 24.9 / 24.4 with them, 8.3 / 11.2 / 6.0 without. Denoise when
@@ -62,7 +62,7 @@ _M4 = {"baseLift": 0.45, "bgNeutral": 1, "clarity": 0.1, "containWhites": 1, "co
 THIN_CHANGES = {"detailGain": 0.35, "bandDetail": 0, "innerDetail": 0, "structure": 0,
                 "finalMid": 0, "finalDark": 0, "skyLevel": 0, "skyColour": 0,
                 "radialFlatten": 0.0, "mgnContrast": 0,
-                "fnMix": 0.0, "hillMix": 0.0, "innerMix": 0.0}
+                "fnMix": 0.0, "pconvMix": 0.0, "innerMix": 0.0}
 
 _MEMO = {}
 

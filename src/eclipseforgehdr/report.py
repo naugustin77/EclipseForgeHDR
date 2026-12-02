@@ -98,21 +98,21 @@ METHODS = [
      "renderer builds the brightness envelope separately -- carrying it twice "
      "would double it"),
     ("FNRGF detail",
-     "Fourier Normalizing Radial Gradient Filter (Morgan, Habbal & Woo 2006; "
-     "Druckmullerova et al. 2011, ApJS 194, 25) with coverage-matched Fourier order "
+     "Fourier Normalizing Radial Gradient Filter (Morgan et al. 2006, Sol. Phys. 236, 263; "
+     "Druckmullerova et al. 2011, ApJ 737, 88) with coverage-matched Fourier order "
      "and Huber-weighted robust fitting"),
     ("Tangential filter",
      "tangential (rotational) unsharp about the disc centre, normalized convolution "
      "in polar space. BLIND TO TANGENTIAL STRUCTURE by construction: it "
      "averages around the Sun, so radially oriented features such as plumes "
      "are enhanced most and tangentially oriented ones -- the tops of loops "
-     "and helmet streamers -- are not enhanced at all (Druckmullerova, thesis "
-     "sec. 5.1; Druckmuller, Rusin & Minarovjech 2006, sec. 4.1). A moving "
+     "and helmet streamers -- are not enhanced at all (Druckmullerova, doctoral "
+     "thesis, sec. 5.1; Druckmuller et al. 2006, Contrib. Astron. Obs. Skalnate "
+     "Pleso 36, 131, sec. 4.1). A moving "
      "average also has a sinc frequency response, so its gain is not monotone "
      "in frequency, and its phase spectrum is not flat, so structures can be "
      "shifted. Treat this layer as a look rather than a measurement. Method "
-     "traced to Espenak (2000), from an image editor's radial (spin) blur; an "
-     "earlier attribution here to Pellett via Druckmuller 2009 is unverified"),
+     "traced in those sources to an image editor's radial (spin) blur"),
     ("Partial convolution",
      "unsharp masks of the log-stretched image at 2, 4, 8, 16 and 32 px, added back "
      "with weights 1 / 0.6 / 0.2 / 0.1 / 0.05. The blur behind each mask is taken in "
@@ -122,7 +122,7 @@ METHODS = [
      "corona. Additive and linear, where MGN is multiplicative and "
      "locally normalised. Masks are soft-thresholded against a per-pixel photon-noise "
      "model carried through the derivative of the log map. After the method in "
-     "\"Advanced Solar Eclipse Photography\""),
+     "a conference talk on eclipse HDR processing"),
     ("Inner corona",
      "separate MGN of a saturation-weighted stack of the shortest tiers -- up to "
      "four, and only those within 24x of the shortest, so a bracket whose fourth "
@@ -169,7 +169,8 @@ METHODS = [
      "for the site, is stretched round in the merge, folded into the one "
      "resample each tier gets for its shift"),
     ("Denoise",
-     "optional: a-trous (starlet) multiscale soft thresholding of log luminance "
+     "optional: soft thresholding (Donoho 1995, IEEE Trans. Inf. Theory 41, 613) of "
+     "log luminance in difference-of-Gaussian bands (1, 2, 4 ... px) "
      "against a per-pixel photon-noise sigma (off by default since 0.25.0)"),
 ]
 
@@ -371,6 +372,18 @@ def build(stats):
     if stats.get("align_residual") is not None:
         A(f"alignment    : {stats['align_residual']:.2f} px max network residual "
           f"(half-res) = {stats['align_residual'] * 2:.2f} px full-res")
+    ro = stats.get("rotation") or {}
+    if ro:
+        A(f"rotation     : {ro.get('why', '-')}")
+        if ro.get("applied"):
+            A(f"             : every tier turned onto the middle one about the Sun "
+              f"(largest turn {max(abs(v) for v in (ro.get('tiers_deg') or {0: 0}).values()):.3f} deg)")
+        if ro.get("tiers_turned_within"):
+            A(f"             : frames turned back within the tiers "
+              f"{', '.join(ro['tiers_turned_within'])} s")
+        if ro.get("altaz_deg_min") is not None:
+            A(f"             : an alt-az mount would have turned the field "
+              f"{ro['altaz_deg_min']:.2f} deg/min here")
     pa = stats.get("prom_align") or {}
     if pa.get("used"):
         A(f"prominence links: {pa.get('anchors', 0)} anchors on the "

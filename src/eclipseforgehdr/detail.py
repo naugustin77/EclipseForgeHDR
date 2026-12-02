@@ -280,7 +280,7 @@ NAFE_INPUT = "flatten"      # "flatten" = 0.23.8's input (recipe 4); "lf" = reci
 PROM_FEATHER_PX = 4.0       # 0.23.11 lab: soft edge on MGN's prominence holes, see _prom_feather
 ALONG_SIGMA_R = 0.0         # along-filament smoothing OFF (build 29, 2026-10-12): its coherence gate left a patchwork of radially smeared streaks and raw-noise patches in MGN (gate vs MGN fine-scale std r = -0.96, one test set); grain goes at the end with NXT. Was 0.010 R (builds 13-28)
 MGN_LIMB_M0 = (20.0, 40.0)  # build 29: the ring-average residual of the flattened log luminance is removed within 20 px of the limb mask, fading out by 40 px (see build_layers); None = off
-LAYER_BUILD = 39            # 39 = the filament layer's radial profile past the frame edge carried on per sector (no ring at the Sun's distance to the nearest edge on a tightly framed test set, 2026-11-12). 38 = rebuilt for stars.STARS_BUILD 11 (2026-11-12). 37 = rebuilt for stars.STARS_BUILD 10 (which stars are lifted out changes; 2026-11-12). 36 = rebuilt for the star list of stars.STARS_BUILD 9, which can lift a different set of stars out of the corona (2026-11-12). 35 = a filled prominence core rises over its whole depth, evenly in ratio (FITS test set, softer edge, plateau kept; 2026-10-16). 34 = the filament layer's radial profile smoothed past the rim (4 px), so its own band no longer prints fine rings round the Moon (FITS test set: coherent rings at 1.04-1.6 R gone or cut to a third, 2026-10-16). 33 = the filled prominence core is a membrane (Laplace) fill from the measured pixels around it, lifted to its level inward, and replaces the core's unreliable pixels outright (no seams, arcs or plateau; one test set, 2026-10-16). 32 = a filled prominence core is a soft dome from its measured edge to its level, not a flat plateau with a step at the edge (one test set, 2026-10-16). 31 = prominence core fill finds the core above the limb band and also fills a core the short frames do not cover at all when its rim reads > 1 sigma (one test set came out hollow, 2026-10-16). 30 = MGN normalisation span wide enough for the darkest corona (no flat 0.45 hole where the residual fell below -6 sd; reference set at 8 o'clock, 2026-10-16). 29 = MGN audit 2026-10-12: no along-filament smoothing; MGN scale ladder evenly spaced from the resolution floor (no near-duplicate scale); MGN global term centred on the layer's neutral 0.5; ring-average limb residual removed before MGN (no bright/dark ring 1-12 px out). 28 = the large prominence core in the clean corona filled with a floor, a texture limit and a ceiling (no 1e9 blue pixels, the blue blob beside one test set's big prominence, 2026-10-11); inner and filament detail start at the rim peak. 27 = audit batch 3 (2026-10-10): ring statistics of MGN, FNRGF, the inner corona and the debands follow the limb (the oval, A5); FNRGF fitted from every pixel of each ring (D4); hill_sigma from the merged noise floor (A7); lifted stars tapered by significance, no zero clip (A8); prominence gate in measured sigma of the smoothed map (A11); inner-detail noise measured against the merge noise (D2); detail sigmas floored at 1.2 px (D3). 26 = filament detail: bands >= 6 px weighted by radial structure past 1.5-2.2 R, target falling as (r/2)^-0.75 (no blotches in the faint corona, 2026-10-10). 25 = filament detail layer (band_detail.npy: per-scale contrast, noise-limited, per-band adaptive gain, 2026-10-10). 24 = stars lifted with the stars.py build-6 list (a catalogue-confirmed faint star is lifted and laid back too, 2026-10-10). 23 = inner detail ring statistics follow the limb (no dark ring 8-20 px outside it, 2026-10-10). 22 = inner detail layer (loops near the limb, inner_detail.npy, 2026-10-10). 21 = sensor artefacts (hot green photosites) no longer lifted as stars (stars.py build 5, 2026-10-10). 20 = catalogue-confirmed stars lifted too (starcat.py, 2026-10-09). 19 = stars lifted out of the corona before every layer (stars.remove, 2026-10-09). 18 = MGN deband fitted from every pixel of each ring (the far-field rings), NAFE not built (2026-10-08); 17: prominence removal no longer puts R/G pixel noise into the corona outside the prominences (promlayer.clean_corona, 2026-10-08); layers rebuilt on the fixed corona. 16: the build-13 recipe restored after the 2026-10-07 audit (recipe 15 rejected 2026-10-08: over-smoothed, long streamers lost); the number only forces the rebuild of recipe-15 caches. 13: along-filament smoothing of the denoised log luminance before every detail layer. 12: saturated prominence cores filled in the prominence layer (promlayer.build_light). 11: NAFE's level-axis tails rolled in, not clipped (no flat black/white plateaus). 10: the large prominence core in the clean corona filled along rows of constant height with the corona's own texture (promlayer._fill_core_polar), no edge for the detail filters. 9: the 0.24 prominence layer: layers built on the merge with its H-alpha light taken out by colour (promlayer.clean_corona), the prominences as their own layer (promlayer.build_light). 8: NAFE statistics exclude the disc and the limb's first 3 px. 7: NAFE flatten follows the limb (the collar round the Moon). 6: MGN prominence holes feathered. 5: prominence gate + mask also from the merge (promlayer.detect). recipe number of the detail layers; the server rebuilds
+LAYER_BUILD = 39            # 39 = the filament layer's radial profile past the frame edge carried on per sector (no ring at the Sun's distance to the nearest edge on a tightly framed test set, 2026-11-12). 38 = rebuilt for stars.STARS_BUILD 11 (2026-11-12). 37 = rebuilt for stars.STARS_BUILD 10 (which stars are lifted out changes; 2026-11-12). 36 = rebuilt for the star list of stars.STARS_BUILD 9, which can lift a different set of stars out of the corona (2026-11-12). 35 = a filled prominence core rises over its whole depth, evenly in ratio (FITS test set, softer edge, plateau kept; 2026-10-16). 34 = the filament layer's radial profile smoothed past the rim (4 px), so its own band no longer prints fine rings round the Moon (FITS test set: coherent rings at 1.04-1.6 R gone or cut to a third, 2026-10-16). 33 = the filled prominence core is a membrane (Laplace) fill from the measured pixels around it, lifted to its level inward, and replaces the core's unreliable pixels outright (no seams, arcs or plateau; one test set, 2026-10-16). 32 = a filled prominence core is a soft dome from its measured edge to its level, not a flat plateau with a step at the edge (one test set, 2026-10-16). 31 = prominence core fill finds the core above the limb band and also fills a core the short frames do not cover at all when its rim reads > 1 sigma (one test set came out hollow, 2026-10-16). 30 = MGN normalisation span wide enough for the darkest corona (no flat 0.45 hole where the residual fell below -6 sd; reference set at 8 o'clock, 2026-10-16). 29 = MGN audit 2026-10-12: no along-filament smoothing; MGN scale ladder evenly spaced from the resolution floor (no near-duplicate scale); MGN global term centred on the layer's neutral 0.5; ring-average limb residual removed before MGN (no bright/dark ring 1-12 px out). 28 = the large prominence core in the clean corona filled with a floor, a texture limit and a ceiling (no 1e9 blue pixels, the blue blob beside one test set's big prominence, 2026-10-11); inner and filament detail start at the rim peak. 27 = audit batch 3 (2026-10-10): ring statistics of MGN, FNRGF, the inner corona and the debands follow the limb (the oval, A5); FNRGF fitted from every pixel of each ring (D4); pconv_sigma from the merged noise floor (A7); lifted stars tapered by significance, no zero clip (A8); prominence gate in measured sigma of the smoothed map (A11); inner-detail noise measured against the merge noise (D2); detail sigmas floored at 1.2 px (D3). 26 = filament detail: bands >= 6 px weighted by radial structure past 1.5-2.2 R, target falling as (r/2)^-0.75 (no blotches in the faint corona, 2026-10-10). 25 = filament detail layer (band_detail.npy: per-scale contrast, noise-limited, per-band adaptive gain, 2026-10-10). 24 = stars lifted with the stars.py build-6 list (a catalogue-confirmed faint star is lifted and laid back too, 2026-10-10). 23 = inner detail ring statistics follow the limb (no dark ring 8-20 px outside it, 2026-10-10). 22 = inner detail layer (loops near the limb, inner_detail.npy, 2026-10-10). 21 = sensor artefacts (hot green photosites) no longer lifted as stars (stars.py build 5, 2026-10-10). 20 = catalogue-confirmed stars lifted too (starcat.py, 2026-10-09). 19 = stars lifted out of the corona before every layer (stars.remove, 2026-10-09). 18 = MGN deband fitted from every pixel of each ring (the far-field rings), NAFE not built (2026-10-08); 17: prominence removal no longer puts R/G pixel noise into the corona outside the prominences (promlayer.clean_corona, 2026-10-08); layers rebuilt on the fixed corona. 16: the build-13 recipe restored after the 2026-10-07 audit (recipe 15 rejected 2026-10-08: over-smoothed, long streamers lost); the number only forces the rebuild of recipe-15 caches. 13: along-filament smoothing of the denoised log luminance before every detail layer. 12: saturated prominence cores filled in the prominence layer (promlayer.build_light). 11: NAFE's level-axis tails rolled in, not clipped (no flat black/white plateaus). 10: the large prominence core in the clean corona filled along rows of constant height with the corona's own texture (promlayer._fill_core_polar), no edge for the detail filters. 9: the 0.24 prominence layer: layers built on the merge with its H-alpha light taken out by colour (promlayer.clean_corona), the prominences as their own layer (promlayer.build_light). 8: NAFE statistics exclude the disc and the limb's first 3 px. 7: NAFE flatten follows the limb (the collar round the Moon). 6: MGN prominence holes feathered. 5: prominence gate + mask also from the merge (promlayer.detect). recipe number of the detail layers; the server rebuilds
                             # them from a cached stack when a run's number is older
 
 
@@ -340,7 +340,7 @@ def radial_scale_blur(L, r, R, s_max, r_a=1.3, r_b=3.0, valid=None):
 #   NAFE                         11.1s            56.3s
 #   inner corona (all of it)    135.3s          1001.1s
 #   prominence colour             0.9s             3.6s
-#   Pellett                      11.1s            31.7s
+#   tangential filter            11.1s            31.7s
 #   ------------------------------------------------------
 #   total                       198.7s          1343.9s
 #
@@ -373,14 +373,14 @@ _DETAIL_W = {                 # in pipeline order -- dict order is the order
     "mgn_fine":    3.0,
     "fnrgf":       3.0,
     "nafe":        4.0,
-    "hill":      400.0,       # partial convolution; its radial bands advance the bar
+    "pconv":      400.0,       # partial convolution; its radial bands advance the bar
     "inner_bg":    3.0,
     "inner_raw":  35.0,       # first multiscale pass
     "inner_dn":    2.0,       # denoise of the short stack
     "inner_cln":  34.0,       # second multiscale pass
     "prom":        2.0,
     "promdet":     2.0,
-    "pellett":     3.0,
+    "tangential":     3.0,
     "earth":       2.0,
 }
 
@@ -871,11 +871,11 @@ def mgn(L, floor_map=None, scales=(1.25, 2.5, 5, 10, 20, 40),
 # by a factor of r_max/r, which on this geometry is about 8x at the limb.
 # ---------------------------------------------------------------------------
 
-HILL_SCALES = (2.0, 4.0, 8.0, 16.0, 32.0)
-HILL_LIMB_PAD = 5.0     # px beyond the render's disc mask that the masks treat as Moon
+PCONV_SCALES = (2.0, 4.0, 8.0, 16.0, 32.0)
+PCONV_LIMB_PAD = 5.0     # px beyond the render's disc mask that the masks treat as Moon
 # The published example is 100 / 60 / 20 / 10 at 2 / 4 / 8 / 16 px. Scaled to 1.0
 # at the finest and extended by one octave for frames larger than its.
-HILL_GAINS = (1.0, 0.6, 0.2, 0.1, 0.05)
+PCONV_GAINS = (1.0, 0.6, 0.2, 0.1, 0.05)
 
 
 def _wrap_gauss(a, st, rows=256):
@@ -991,7 +991,7 @@ def polar_partial_blur(f, w, cy, cx, sigmas, band=384, progress=None,
     sigmas one blur per scale, in pixels of RADIUS and of ARC
     w_ref  optional second weight; the returned coverage is then the coverage
            under `w` divided by the coverage under `w_ref`, so a caller can ask
-           "how much did the PROMINENCE mask alone take away" (see build_hill)
+           "how much did the PROMINENCE mask alone take away" (see build_pconv)
     order  0: weighted mean (Druckmullerova thesis eq. 5.2). 1: weighted
            linear fit along the radius, evaluated at the pixel (Knutsson &
            Westin 1993 sec. 3.5) -- see THE LIMB below.
@@ -1739,14 +1739,14 @@ def _soft_norm(x, mask, p_lo=0.5, p_hi=99.7, gain=1.6):
     return 0.5 + 0.5 * np.tanh(gain * ((x - lo) / max(hi - lo, 1e-6) - 0.5))
 
 
-HILL_BUILD = 15     # 15 = masks rebuilt on the build-13 master after the recipe-15 revert (2026-10-08); bump to force a rebuild of cached masks; 13 = log base no longer clipped (see below); 8 = arc-length
+PCONV_BUILD = 15     # 15 = masks rebuilt on the build-13 master after the recipe-15 revert (2026-10-08); bump to force a rebuild of cached masks; 13 = log base no longer clipped (see below); 8 = arc-length
                     # tangential sigma + second-order NC at the limb (0.23.6);
                     # 9 = pixel-centred fit basis; 10 = raw base + radial
                     # smoothing of the masks (0.23.7); 11 = long-window gate;
                     # 12 = prominence patches filled
 # RADIAL SMOOTHING OF EACH MASK, in units of its own scale (0 = off). Coronal
 # structure is radially coherent over many times the mask scale; photon noise
-# is not. A Gaussian along the radius, sigma = HILL_RADIAL x scale, cuts the
+# is not. A Gaussian along the radius, sigma = PCONV_RADIAL x scale, cuts the
 # noise in the 2 px mask to about 0.2x and leaves a radial thread whole.
 # Measured on the reference set's far field (3.4-4.1 R): 2 px mask noise 0.19x,
 # 4 px 0.14x, structure in the mid corona (1.5-2.5 R) after the 3-sigma
@@ -1754,29 +1754,29 @@ HILL_BUILD = 15     # 15 = masks rebuilt on the build-13 master after the recipe
 # under the threshold. The cost is the known artefact of every radially
 # elongated kernel -- noise that survives is drawn out into faint radial hair
 # -- which is why the factor is small and overridable:
-# ECLIPSEFORGE_HILL_RADIAL=<factor>, 0 to switch it off for an A/B.
+# ECLIPSEFORGE_PCONV_RADIAL=<factor>, 0 to switch it off for an A/B.
 # OFF BY DEFAULT since the test that settled 0.23.7: with the raw base, no
 # threshold and the 2 px mask off, the partial-convolution chain on the reference set looks like
 # the published slide at half size, and the smoothing's radial texture was the thing
 # that did not. Kept as an opt-in for full-resolution exports.
-HILL_RADIAL = 0.0
+PCONV_RADIAL = 0.0
 # THE LONG-WINDOW GATE (build 11). Coronal structure is coherent along the
 # radius for hundreds of pixels; the noise that survives the threshold after
 # the 2x smoothing is coherent for about one smoothing length, and drawn out
 # by it into faint radial hair -- the "small stripes" in the far field at a
 # threshold of 1.85. Detection and display are therefore separated: each mask
-# is ALSO smoothed with a much longer radial window (HILL_GATE_LEN x scale),
+# is ALSO smoothed with a much longer radial window (PCONV_GATE_LEN x scale),
 # where noise falls a further 2x and a thread does not, and the displayed mask
 # is multiplied by a soft gate on that long-window z:
-#     g = clip((|z_long| - HILL_GATE) / HILL_GATE, 0, 1)
+#     g = clip((|z_long| - PCONV_GATE) / PCONV_GATE, 0, 1)
 # Measured on the reference set's build-10 masks (masks-only view, display
 # units, gain 0.1): threshold 1.85 alone gives inner/mid/far 0.083/0.041/0.035
 # with the far field all hair; threshold 3 gives 0.071/0.032/0.006 and loses
 # the mid corona; threshold 1.85 with the gate gives 0.076/0.035/0.004 --
 # the mid corona of the first and the far field of the second.
-# ECLIPSEFORGE_HILL_GATE=<z> (0 = off), ECLIPSEFORGE_HILL_GATE_LEN=<factor>.
-HILL_GATE = 2.5
-HILL_GATE_LEN = 8.0
+# ECLIPSEFORGE_PCONV_GATE=<z> (0 = off), ECLIPSEFORGE_PCONV_GATE_LEN=<factor>.
+PCONV_GATE = 2.5
+PCONV_GATE_LEN = 8.0
 
 
 def _radial_median(a, r, valid, nb, smooth=5):
@@ -1967,9 +1967,9 @@ def polar_radial_smooth(masks, w, cy, cx, sig_r, band=384, progress=None):
     return outs
 
 
-def build_hill(wd, progress, lum_dn=None, disc=None, prom=None,
+def build_pconv(wd, progress, lum_dn=None, disc=None, prom=None,
                cy=None, cx=None, frac=None, denoise="fine", nf=None, R=None):
-    """The partial-convolution unsharp-mask set, written to hill.npy / hill_log.npy.
+    """The partial-convolution unsharp-mask set, written to pconv.npy / pconv_log.npy.
 
     Called with everything already in hand during a stack, and with nothing but
     a work directory afterwards -- so a folder stacked before 0.22.64 can gain
@@ -1991,13 +1991,13 @@ def build_hill(wd, progress, lum_dn=None, disc=None, prom=None,
         if cy is None or cx is None:
             cy, cx = geo["cy"], geo["cx"]
         R = geo["R"]
-        # ECLIPSEFORGE_HILL_NODENOISE=1: build the masks on the RAW merged
+        # ECLIPSEFORGE_PCONV_NODENOISE=1: build the masks on the RAW merged
         # luminance instead of the denoised master.
         #
         # WHY THIS IS A QUESTION AT ALL. The recipe builds its masks on the log-mapped
         # HDR straight out of the merge. We build them on `lum_dn`, which the
         # "fine" profile has already soft-thresholded at 1.0-1.5 sigma in its two
-        # finest starlet bands -- and then the renderer's Noise threshold slider
+        # finest Gaussian bands -- and then the renderer's Noise threshold slider
         # soft-thresholds the 2 px MASK again. Two soft thresholds in series on
         # the same spatial band do not add up to a stronger one: the first
         # removes the coefficients, the second removes what is left above them,
@@ -2012,12 +2012,12 @@ def build_hill(wd, progress, lum_dn=None, disc=None, prom=None,
         # of pixels above 3 sigma, the textbook 0.27%), but the 2 px mask built
         # on the DENOISED master had 2.0% above 3 sigma and 0.45% above 5 sigma
         # -- 35,000 isolated single pixels of both signs in one far-field crop.
-        # Those are the starlet denoise's sparse survivors: stronger than any
+        # Those are the band denoise's sparse survivors: stronger than any
         # structure, so no threshold can take them without taking the corona.
         # On the raw merge the sigma model is right and the threshold does what
-        # it says. ECLIPSEFORGE_HILL_DENOISED=1 restores the old base for an A/B.
-        _raw_base = (os.environ.get("ECLIPSEFORGE_HILL_DENOISED") != "1"
-                     or os.environ.get("ECLIPSEFORGE_HILL_NODENOISE") == "1")
+        # it says. ECLIPSEFORGE_PCONV_DENOISED=1 restores the old base for an A/B.
+        _raw_base = (os.environ.get("ECLIPSEFORGE_PCONV_DENOISED") != "1"
+                     or os.environ.get("ECLIPSEFORGE_PCONV_NODENOISE") == "1")
         if _raw_base:
             lum_dn = None       # force the reload below, ignoring what we were
             progress.log("  partial convolution: input is the raw merged "
@@ -2054,7 +2054,7 @@ def build_hill(wd, progress, lum_dn=None, disc=None, prom=None,
         # the renderer shows -- the composite's own edge blend covers that
         # band -- and takes the line out.
         margin = float(geo.get("limb_margin",
-                               geo.get("Rmask", R + 4.0) - R)) + HILL_LIMB_PAD
+                               geo.get("Rmask", R + 4.0) - R)) + PCONV_LIMB_PAD
         prof = geo.get("limb_prof")
         Rmap = (limb_radius_map(prof, (H, W), cy, cx, margin)
                 if prof else np.float32(R + margin))
@@ -2062,16 +2062,16 @@ def build_hill(wd, progress, lum_dn=None, disc=None, prom=None,
         if prom is None:
             prom = prominence_mask(wd, geo, (H, W), rr, R, progress=progress)
         progress.log(f"partial convolution: unsharp masks at "
-                     f"{', '.join('%g' % s for s in HILL_SCALES)} px...", frac)
+                     f"{', '.join('%g' % s for s in PCONV_SCALES)} px...", frac)
         hk = np.float32(10.0 ** float(
-            os.environ.get("ECLIPSEFORGE_HILL_LOGK", "6")))
+            os.environ.get("ECLIPSEFORGE_PCONV_LOGK", "6")))
         # THE LOG BASE IS NORMALISED TO THE CORONA'S OWN MAXIMUM, NOT CLIPPED
         # (build 13). This was xn = clip(lum / percentile(lum, 99.95), 0, 1):
         # the brightest 0.05 % of the FRAME -- 22,000 px on a 44 Mpx set, a
         # band some 25 px wide along the limb where the inner corona is
         # brightest -- sat flat at 1.0, and so did every mask there (zero
         # structure in a clipped plateau). Measured on the reference set's
-        # NW limb: hill_log at exactly 1.000 from 1.03 to 1.07 R in that
+        # NW limb: pconv_log at exactly 1.000 from 1.03 to 1.07 R in that
         # sector, 0.989 and unclipped in the control sector; with Base
         # weight above 0 the plateau printed as a bright band with a hard
         # outer edge (the "sharp rim" seen in testing), and the masks had nothing to add
@@ -2133,14 +2133,14 @@ def build_hill(wd, progress, lum_dn=None, disc=None, prom=None,
         # The polar blur is the memory peak of the whole run: nothing it does
         # not need stays in memory across it (audit 2026-10-10). sig_log goes
         # to disk now and comes back memory-mapped; rr is recomputed.
-        np.save(os.path.join(wd, "hill_sigma.npy"), sig_log.astype(np.float32))
+        np.save(os.path.join(wd, "pconv_sigma.npy"), sig_log.astype(np.float32))
         _H, _W = imlog.shape
         del sig_log, rr, lum_dn
-        blurs, covs = polar_partial_blur(imlog, w, cy, cx, HILL_SCALES,
+        blurs, covs = polar_partial_blur(imlog, w, cy, cx, PCONV_SCALES,
                                          progress=progress, w_ref=w_disc,
-                                         order=2, frac_span=(_DF["hill"], _DF["inner_bg"]))
+                                         order=2, frac_span=(_DF["pconv"], _DF["inner_bg"]))
         del w_disc, w
-        sig_log = np.load(os.path.join(wd, "hill_sigma.npy"), mmap_mode="r")
+        sig_log = np.load(os.path.join(wd, "pconv_sigma.npy"), mmap_mode="r")
         rr = np.sqrt((np.arange(_H, dtype=np.float32)[:, None] - cy) ** 2
                      + (np.arange(_W, dtype=np.float32)[None, :] - cx) ** 2)
         good = ~disc if prom is None else (~disc & ~prom)
@@ -2150,44 +2150,44 @@ def build_hill(wd, progress, lum_dn=None, disc=None, prom=None,
             bias.append(_mask_bias(m, rr, good, R))
             # With the first-order fit at the limb the collar this removed is
             # measured rather than assumed: the limb-bias numbers in the log
-            # say what is left, and ECLIPSEFORGE_HILL_NODERADIAL=1 skips it for
+            # say what is left, and ECLIPSEFORGE_PCONV_NODERADIAL=1 skips it for
             # an A/B on the same workdir.
-            if os.environ.get("ECLIPSEFORGE_HILL_NODERADIAL") != "1":
+            if os.environ.get("ECLIPSEFORGE_PCONV_NODERADIAL") != "1":
                 m = _deradial(m, rr, good)
             Mraw.append(m)
             del m
         del blurs
-        _radial = float(os.environ.get("ECLIPSEFORGE_HILL_RADIAL", HILL_RADIAL))
+        _radial = float(os.environ.get("ECLIPSEFORGE_PCONV_RADIAL", PCONV_RADIAL))
         if _radial > 0:
             progress.log(f"  partial convolution: radial mask smoothing, "
                          f"sigma {_radial:g} x scale", None)
             Mraw = polar_radial_smooth(Mraw, good.astype(np.float32), cy, cx,
-                                       [_radial * float(s_) for s_ in HILL_SCALES],
+                                       [_radial * float(s_) for s_ in PCONV_SCALES],
                                        progress=progress)
         # The per-scale response of the polar high-pass to UNIT white noise,
         # measured on a probe rather than assumed, so the threshold is in real
-        # sigma units. Same trick denoise_loglum uses for its starlet levels.
+        # sigma units. Same trick denoise_loglum uses for its band levels.
         # 1024 px, so the 32 px mask and its 64 px radial smoothing have room;
         # measured on the annulus 100-400 px from the probe's centre.
         _pr = np.random.default_rng(4242).standard_normal((1024, 1024)).astype(np.float32)
         _pw = np.ones_like(_pr)
-        _pb, _ = polar_partial_blur(_pr, _pw, 512.0, 512.0, HILL_SCALES, band=512,
+        _pb, _ = polar_partial_blur(_pr, _pw, 512.0, 512.0, PCONV_SCALES, band=512,
                                     order=2)
         _pm = [(_pr - b).astype(np.float32) for b in _pb]
         del _pb
         if _radial > 0:
             _pm = polar_radial_smooth(_pm, _pw, 512.0, 512.0,
-                                      [_radial * float(s_) for s_ in HILL_SCALES])
+                                      [_radial * float(s_) for s_ in PCONV_SCALES])
         _py, _px = np.mgrid[0:1024, 0:1024]
         _pa = np.hypot(_py - 512.0, _px - 512.0)
         _pa = (_pa > 100) & (_pa < 400)
         resp = [float(np.std(m_[_pa])) for m_ in _pm]
         # ... and the long window's further gain on that, for the gate
         _gate_noise = list(resp)
-        if float(os.environ.get("ECLIPSEFORGE_HILL_GATE", HILL_GATE)) > 0 and _radial > 0:
-            _gl = float(os.environ.get("ECLIPSEFORGE_HILL_GATE_LEN", HILL_GATE_LEN))
+        if float(os.environ.get("ECLIPSEFORGE_PCONV_GATE", PCONV_GATE)) > 0 and _radial > 0:
+            _gl = float(os.environ.get("ECLIPSEFORGE_PCONV_GATE_LEN", PCONV_GATE_LEN))
             _pl = polar_radial_smooth(_pm, _pw, 512.0, 512.0,
-                                      [_gl * float(s_) for s_ in HILL_SCALES])
+                                      [_gl * float(s_) for s_ in PCONV_SCALES])
             _gate_noise = [float(np.std(m_[_pa])) for m_ in _pl]
             del _pl
         del _pr, _pw, _pm, _py, _px, _pa
@@ -2195,19 +2195,19 @@ def build_hill(wd, progress, lum_dn=None, disc=None, prom=None,
         # `resp` is the noise response of blur + smoothing, and the threshold
         # slider must keep meaning "k sigma" after the gate has emptied the far
         # field. rms / rms_struct likewise, so the gain does not jump.
-        _gate = float(os.environ.get("ECLIPSEFORGE_HILL_GATE", HILL_GATE))
-        _glen = float(os.environ.get("ECLIPSEFORGE_HILL_GATE_LEN", HILL_GATE_LEN))
+        _gate = float(os.environ.get("ECLIPSEFORGE_PCONV_GATE", PCONV_GATE))
+        _glen = float(os.environ.get("ECLIPSEFORGE_PCONV_GATE_LEN", PCONV_GATE_LEN))
         _rms_pre = [float(np.std(m_[good])) for m_ in Mraw]
         if _gate > 0 and _radial > 0:
             progress.log(f"  partial convolution: long-window gate at {_gate:g} "
                          f"sigma, window {_glen:g} x scale", None)
         for _i, (m, cv) in enumerate(zip(Mraw, covs)):
-            sg_ = HILL_SCALES[_i]
+            sg_ = PCONV_SCALES[_i]
             if _gate > 0 and _radial > 0:
                 # one mask at a time: the long windows are 4x the pad of the
                 # display smoothing and five at once would not fit
                 _ml = polar_radial_smooth([m], good.astype(np.float32), cy, cx,
-                                          [_glen * float(HILL_SCALES[_i])])[0]
+                                          [_glen * float(PCONV_SCALES[_i])])[0]
                 _zl = np.abs(_ml) / np.maximum(
                     np.float32(_gate) * _gate_noise[_i] * sig_log, 1e-12)
                 del _ml
@@ -2264,10 +2264,10 @@ def build_hill(wd, progress, lum_dn=None, disc=None, prom=None,
         M = np.stack(Ms)
         del covs, Ms, Mraw
         bias2 = [_mask_bias(np.asarray(M[i], np.float32), rr, good, R)
-                 for i in range(len(HILL_SCALES))]
-        np.save(os.path.join(wd, "hill.npy"), M)
-        np.save(os.path.join(wd, "hill_log.npy"), imlog.astype(np.float32))
-        # hill_sigma.npy was written before the polar blur (memory), see above
+                 for i in range(len(PCONV_SCALES))]
+        np.save(os.path.join(wd, "pconv.npy"), M)
+        np.save(os.path.join(wd, "pconv_log.npy"), imlog.astype(np.float32))
+        # pconv_sigma.npy was written before the polar blur (memory), see above
         _rms = _rms_pre
         # THE STRUCTURE PART OF EACH MASK'S SPREAD, separated from the noise
         # part, because the renderer divides the Amplification slider by it.
@@ -2297,9 +2297,9 @@ def build_hill(wd, progress, lum_dn=None, disc=None, prom=None,
             _nz = float(resp[i]) * _sg if i < len(resp) else 0.0
             _rms_s.append(float(max((_t * _t - _nz * _nz) ** 0.5
                                     if _t > _nz else 0.0, 0.25 * _t)))
-        st = {"scales": [float(s) for s in HILL_SCALES],
+        st = {"scales": [float(s) for s in PCONV_SCALES],
               "logK": float(np.log10(float(hk))),
-              "build": HILL_BUILD,
+              "build": PCONV_BUILD,
               "resp": resp,
               "base": "raw" if _raw_base else "denoised",
               "radial": _radial,
@@ -2309,13 +2309,13 @@ def build_hill(wd, progress, lum_dn=None, disc=None, prom=None,
               "rms": _rms, "rms_struct": _rms_s}
         progress.log("  partial convolution: mask rms over the corona "
                      + ", ".join("%g px %.2e" % (s, v)
-                                 for s, v in zip(HILL_SCALES, st["rms"])), None)
+                                 for s, v in zip(PCONV_SCALES, st["rms"])), None)
         # 0.23.9: the "of which structure" line printed 25% on every scale --
         # that is the floor below, not a measurement: between 1.5 and 4 R the
         # masks' total spread is 13-24% BELOW what the photon model predicts
         # for noise alone, so total^2 - noise^2 is negative there. The
         # Amplification slider now takes its scale from the coarsest mask just
-        # outside the limb (render.Layers.hill_ref), which is structure on the
+        # outside the limb (render.Layers.pconv_ref), which is structure on the
         # reference stack (99%), measured here the same way for the log.
         _top = np.asarray(M[-1, ::4, ::4], np.float32)
         _rq = rr[::4, ::4]
@@ -2325,17 +2325,17 @@ def build_hill(wd, progress, lum_dn=None, disc=None, prom=None,
         st["amp_ref"] = _ref
         progress.log("  partial convolution: amplification scale %.2e "
                      "(%g px mask, limb to 1.5 R)"
-                     % (_ref, HILL_SCALES[-1]), None)
+                     % (_ref, PCONV_SCALES[-1]), None)
         del _top, _rq, _sh
         progress.log(
             "  partial convolution: limb bias at 1.05-1.3 R (mask mean / structure) "
             + ", ".join("%g px %+.2f->%+.2f" % (s, a, b)
-                        for s, a, b in zip(HILL_SCALES, bias, bias2)), None)
+                        for s, a, b in zip(PCONV_SCALES, bias, bias2)), None)
         del M, imlog, sig_log
         return st
     except Exception as e:
         progress.log(f"[warn] partial convolution: masks not built ({e})", None)
-        for f in ("hill.npy", "hill_log.npy", "hill_sigma.npy"):
+        for f in ("pconv.npy", "pconv_log.npy", "pconv_sigma.npy"):
             p = os.path.join(wd, f)
             if os.path.exists(p):
                 try:
@@ -2372,7 +2372,7 @@ def merged_noise_floor(wd, lum, r, R, nf=None, progress=None, lstats=None):
     to the merge's own propagated noise (merge_noise.npy) wherever that is
     larger -- near the limb, where the short tiers carry the merge, by 3-4x.
     Sigma of log10(luminance), as photon_floor returns it. One function for
-    build_layers and build_hill (audit 2026-10-10, A7: hill_sigma used the
+    build_layers and build_pconv (audit 2026-10-10, A7: pconv_sigma used the
     single-exposure model alone, so the Noise threshold passed ~3.5x more
     noise just outside the limb than at 1.3 R)."""
     if nf is None:
@@ -3256,7 +3256,7 @@ def build_layers(wd, progress, denoise="off", earthshine=False,
     # 18-minute stack, which is the worst possible place to find a typo.
     # Everything it needs is also on disk, so
     # it is written as a function that can also be called on an ALREADY STACKED
-    # work directory -- see build_hill. The same argument build_hill makes:
+    # work directory -- see build_pconv. The same argument build_pconv makes:
     # it would be absurd to charge someone a 13-minute re-stack for a layer that
     # is one transform of data they already have.
     # MEMORY FOR THE POLAR BLUR (audit 2026-10-10): the five masks and their
@@ -3264,35 +3264,35 @@ def build_layers(wd, progress, denoise="off", earthshine=False,
     # ~1 GB on top; everything this function still holds that the blur does
     # not need is released here and re-read or recomputed after (seconds).
     del Ldn
-    _hill_raw = (os.environ.get("ECLIPSEFORGE_HILL_DENOISED") != "1"
-                 or os.environ.get("ECLIPSEFORGE_HILL_NODENOISE") == "1")
-    if _hill_raw:
-        lum_dn = None           # build_hill reloads the raw merge itself
+    _pconv_raw = (os.environ.get("ECLIPSEFORGE_PCONV_DENOISED") != "1"
+                 or os.environ.get("ECLIPSEFORGE_PCONV_NODENOISE") == "1")
+    if _pconv_raw:
+        lum_dn = None           # build_pconv reloads the raw merge itself
     del lum, r, Rmap
     if partialconv:
-        lstats["hill"] = build_hill(wd, progress, lum_dn=lum_dn, disc=disc_m,
-                                    prom=_pm, cy=cy, cx=cx, frac=_DF["hill"],
+        lstats["pconv"] = build_pconv(wd, progress, lum_dn=lum_dn, disc=disc_m,
+                                    prom=_pm, cy=cy, cx=cx, frac=_DF["pconv"],
                                     R=R)
     else:
         # PARTIAL CONVOLUTION OFF. It is the most expensive layer in the run --
         # about half the wall clock on a 24 Mpx merge, because the polar blur
         # is taken in radial bands -- and nothing else depends on it: the
         # renderer already hides its controls and its view when the workdir has
-        # no masks (GEO.hasHill), so the composite is exactly the same picture
+        # no masks (GEO.hasPconv), so the composite is exactly the same picture
         # with the Partial convolution sliders at zero. Off is for finding the
         # rest of the settings quickly; turn it back on for the final run.
         # Any masks from an earlier run are removed rather than left behind:
         # they were built on a different merge and the renderer cannot tell.
-        for _f in ("hill.npy", "hill_log.npy", "hill_sigma.npy"):
+        for _f in ("pconv.npy", "pconv_log.npy", "pconv_sigma.npy"):
             _fp = os.path.join(wd, _f)
             if os.path.exists(_fp):
                 try:
                     os.remove(_fp)
                 except OSError:
                     pass
-        lstats["hill"] = None
+        lstats["pconv"] = None
         progress.log("[warn] partial convolution: off (setting), layer skipped; "
-                     "enable for final render", _DF["pellett"])
+                     "enable for final render", _DF["tangential"])
 
     del lum_dn
     lum = np.load(merge_lum_path(wd))
@@ -3434,9 +3434,15 @@ def build_layers(wd, progress, denoise="off", earthshine=False,
         progress.log(f"[warn] filament detail layer not built ({_e})", None)
         _rm_quiet(os.path.join(wd, BAND_DETAIL_FILE))
         _rm_quiet(os.path.join(wd, BAND_FINE_FILE))
+    try:
+        progress.log("thread detail (direction-aware)...", None)
+        lstats["thread_detail"] = build_thread_detail(wd, geo, progress)
+    except Exception as _e:
+        progress.log(f"[warn] thread detail layer not built ({_e})", None)
+        _rm_quiet(os.path.join(wd, THREAD_FILE))
 
-    progress.log("tangential filter...", _DF["pellett"])
-    _pellett(wd, lum, r, cy, cx, R, disc_m, outer_blur=(_ob * R, OUTER_BLUR_RANGE))
+    progress.log("tangential filter...", _DF["tangential"])
+    _tangential_filter(wd, lum, r, cy, cx, R, disc_m, outer_blur=(_ob * R, OUTER_BLUR_RANGE))
 
     ep = os.path.join(wd, "earth.npy")
     if earthshine:
@@ -3472,7 +3478,10 @@ def build_layers(wd, progress, denoise="off", earthshine=False,
 #: the whole ~10 min rebuild (builds 22-26 in one day). The server compares
 #: these with report.json's layer_recipe.fast and rebuilds only what moved
 #: (rebuild_fast); LAYER_BUILD still forces everything.
-FAST_BUILDS = {"inner_detail": 4, "band_detail": 7}
+FAST_BUILDS = {"inner_detail": 4, "band_detail": 7, "thread_detail": 3}
+# thread_detail 3: the limb-relative radial profile taken out of the bands; the direction map reaches the rim (2026-11-25)
+# thread_detail 2: the direction map thread_dir.npz saved alongside (Statistics tab, 2026-11-25)
+# thread_detail 1: the direction-aware thread layer (thread_detail.npy, 2026-11-25)
 # band_detail 7: radial profile past the frame edge per sector (sector_balanced_profile, 2026-11-12)
 # band_detail 6: the fine-only filament layer (band_detail_fine.npy) built in the same pass (2026-10-12)
 # inner_detail 2: band noise measured against the merge-noise map (audit D2); sigmas floored at 1.2 px (D3)
@@ -3493,8 +3502,8 @@ def fast_stale(wd):
 
 
 def rebuild_fast(wd, progress, which=None):
-    """Rebuild only the inner-detail and filament-detail layers from the
-    cached corona; returns the stats to merge into report.json."""
+    """Rebuild only the inner-detail, filament-detail and thread-detail layers
+    from the cached corona; returns the stats to merge into report.json."""
     geo = json.load(open(os.path.join(wd, "geometry.json")))
     which = list(which) if which else list(FAST_BUILDS)
     lstats = {}
@@ -3513,6 +3522,13 @@ def rebuild_fast(wd, progress, which=None):
             progress.log(f"[warn] filament detail layer not built ({_e})", None)
             _rm_quiet(os.path.join(wd, BAND_DETAIL_FILE))
             _rm_quiet(os.path.join(wd, BAND_FINE_FILE))
+    if "thread_detail" in which:
+        try:
+            progress.log("thread detail (direction-aware)...", None)
+            lstats["thread_detail"] = build_thread_detail(wd, geo, progress)
+        except Exception as _e:
+            progress.log(f"[warn] thread detail layer not built ({_e})", None)
+            _rm_quiet(os.path.join(wd, THREAD_FILE))
     lstats["layer_recipe_fast"] = {k: FAST_BUILDS[k] for k in which}
     return lstats
 
@@ -3720,7 +3736,7 @@ def build_inner_detail(wd, geo, progress=None, k=2.0, tile=32, r_full=1.3, r_zer
             "sd_1.05_1.2R": round(float(F[::4, ::4][(rr2 > 1.05) & (rr2 < 1.2)].std()), 5)}
 
 
-def _pellett(wd, lum, r, cy, cx, R, disc, blur_deg=6.0, na=2880, outer_blur=None):
+def _tangential_filter(wd, lum, r, cy, cx, R, disc, blur_deg=6.0, na=2880, outer_blur=None):
     """Tangential unsharp: subtract a rotational blur about the disc centre
     from the log luminance. Softer texture than MGN/FNRGF.
 
@@ -3748,21 +3764,19 @@ def _pellett(wd, lum, r, cy, cx, R, disc, blur_deg=6.0, na=2880, outer_blur=None
     that images filtered this way "are not suitable for further scientific
     interpretation", and records that this filter once had people doubting
     correct magnetic-field models, because it hid the closed loops those models
-    predicted: "the eclipse images with the Espenak or similar filter applied
-    did not show the reality, they were physically incorrect and the models
-    were correct."
+    predicted: eclipse images with this or a similar filter applied did not
+    show the reality, they were physically incorrect, and the models were
+    correct.
 
     The layer stays because it gives a texture the others do not, and because
     every claim above is about what it FAILS to show rather than about it
     inventing something. It is a look, not a measurement, and the caller should
     treat it that way.
 
-    ATTRIBUTION IS UNVERIFIED. The report credits "Druckmuller 2009, ApJ 706,
-    1605, sec. 5.1, after Pellett". ApJ 706, 1605 is the phase-correlation
-    paper, and neither the 2006 paper nor the thesis attributes this filter to
-    Pellett -- both trace it to Espenak (2000), from an image editor's radial
-    (spin) blur. That paper is not in the literature folder, so this is flagged rather
-    than corrected.
+    ORIGIN. The thesis and Druckmuller et al. 2006 (Contrib. Astron. Obs.
+    Skalnate Pleso 36, 131, sec. 4.1) trace this filter to an image editor's
+    radial (spin) blur used on eclipse pictures. Its first publication is not
+    in the literature folder, so no source is named for it.
     """
     from skimage.transform import warp_polar
     H, W = lum.shape
@@ -3802,7 +3816,7 @@ def _pellett(wd, lum, r, cy, cx, R, disc, blur_deg=6.0, na=2880, outer_blur=None
                                 outer_blur[1][0], outer_blur[1][1], valid=~disc)
     pel = 0.5 + 0.5 * np.tanh(res / (4.0 * max(s, 1e-4)))
     pel[disc] = 0.5
-    np.save(os.path.join(wd, "pellett.npy"), pel.astype(np.float32))
+    np.save(os.path.join(wd, "tangential.npy"), pel.astype(np.float32))
 
 
 def _earthshine(wd, r, cy, cx, R):
@@ -3926,9 +3940,11 @@ def prominence_detail(red_half, gate_half, floor_map=None):
 
 
 def denoise_loglum(L, noise_map, ks=(1.5, 1.0, 0.0, 0.0), levels=4):
-    """A-trous multiscale soft-threshold denoise of log-luminance.
+    """Multiscale soft-threshold denoise of log-luminance: differences of
+    Gaussian blurs at 1, 2, 4 ... px, each band soft-thresholded (Donoho 1995,
+    IEEE Trans. Inf. Theory 41, 613: sgn(d) * max(|d| - t, 0)).
     ks: per-scale-level threshold strengths (finest first; 0 = level untouched).
-    noise_map: per-pixel sigma of L (photon model). Dependency-free starlet-style."""
+    noise_map: per-pixel sigma of L (photon model)."""
     rng = np.random.default_rng(12345)
     probe = rng.standard_normal((512, 512)).astype(np.float32)
     sigmas = [1.0 * 2 ** i for i in range(levels)]
@@ -4337,3 +4353,406 @@ def build_band_detail(wd, geo, progress=None, win=4.0, ease=None, r_out=6.0):
     return {"sigmas_px": [round(s, 2) for s in sig], "noise_factors": [round(w, 4) for w in wf],
             "median_gain_1.1_1.4_2.4R": med,
             "abs_max": round(float(np.abs(F).max()), 4)}
+
+
+# THE THREAD DETAIL LAYER (2026-11-25, lab; picture test on the 600 mm set,
+# "D looks pretty impressive").
+#
+# The filament layer above judges "is there signal" in all directions at
+# once: a band's local rms against its noise. A thread of a streamer is at
+# the noise per pixel in the 3-12 px bands from about 1.3 R out, so those
+# bands get little or no gain there -- yet the thread is in the stack: summed
+# ALONG itself it stands several times above the noise (share of pixels above
+# 3 x noise at 1.5-2.2 R on the test set: 0.6 % per pixel against 15 % along
+# lines in the 3 px band, 11 % against 64 % in the 6 px band). Grain has no
+# direction, a thread has one; nothing isotropic can tell them apart (every
+# isotropic method tried raised structure and grain together).
+#
+# Per band (the filament layer's 3, 6 and 12 px bands):
+#   * line averages in many directions, a Gaussian along the line and
+#     nothing across it (the band is band-limited already), in Fourier space,
+#     mask-aware (normalised by the same average of the mask);
+#   * the noise of a line average from the merge's own noise map: the low
+#     tail over 64 px tiles of the tile's MAD (least over the directions) over
+#     the noise map, as the filament layer does for its bands;
+#   * the direction at a pixel from the smoothed line energy, and the
+#     coherent coefficient d = the line average in that direction;
+#   * the gain rule of curvelet contrast enhancement (IEEE Trans. Image
+#     Process. 12, 706, 2003, Eq. 10): nothing below c x noise, eased in up
+#     to 2c, then (target / |d|)^p, nothing above the target, capped;
+#   * the layer is (gain - 1) x d: ONLY the coherent part is added. The
+#     grain is left exactly as it is -- this is not a smoothing along the
+#     filaments (that was tried and rejected, LAYER_BUILD 29).
+# Three tests keep what is not a thread out:
+#   * the line energy of the neighbourhood must stand above what noise alone
+#     gives (noise-only runs of the same filters: 99 % below 1.6-1.9);
+#   * one direction must stand out (mean resultant length of the energy
+#     over direction, Solar Physics 293:132, 2018): a point -- the residue of
+#     a lifted star -- has none and would otherwise become a stroke;
+#   * from 1.25-1.6 R outward the stroke must run parallel to its
+#     neighbourhood (the 12 px band's direction over ~30 px): residue above
+#     the photon noise, which the noise map does not know, made short strokes
+#     in random directions far out.
+# Two line lengths: the longer finds more (it averages more noise away) but
+# straightens the curved loops near the limb, so it is blended in from
+# 1.3 to 1.7 R only; where both exist, the one standing higher above its
+# noise is taken.
+# The 6 and 12 px bands are worked at half size (their structure is sampled
+# well enough there; a quarter of the time). The 1.5 px band is left out:
+# beyond the limb zone it is noise along lines too (2.7 % above 3 x noise
+# against 0.6 % for noise alone) and it added 0.0003 rms.
+# Measured on the test set, Clean Steel M4, 1.5-2.2 R, streamer structure /
+# grain in display levels: 1.35 / 1.30 -> 2.10 / 1.53 in the fine band and
+# 2.5 / 1.1 -> 3.6 / 1.3 in the next; Moon and mean brightness unchanged.
+# Rendered as rgb x exp(THREAD_DETAIL_GAIN x threadDetail x layer).
+THREAD_FILE = "thread_detail.npy"
+THREAD_BANDS = (1, 2, 3)                 # of BAND_SIGMAS: 3, 6, 12 px at R = 617
+THREAD_ALONG = (3.65, 2.65, 1.9)         # line sigma over the band's sigma: 11, 16, 23 px
+THREAD_LONG = (9.3, 6.6, 3.8)            # the long lines: 28, 40, 46 px
+THREAD_NT = (18, 12, 12)                 # directions (a half turn), short lines
+THREAD_NT_LONG = (30, 24, 18)
+THREAD_HALF = (False, True, True)        # band worked at half size
+THREAD_C = (3.5, 3.0, 3.0)               # x noise below which nothing is lifted
+THREAD_E0 = (2.3, 1.9, 2.1)              # line energy of the neighbourhood: gate from here over 0.8
+THREAD_RBAR = (0.25, 0.5)                # one direction must stand out: gate over this range
+THREAD_TARGET = 0.016                    # the amplitude a thread is lifted toward (log units)
+THREAD_P = 0.7
+THREAD_GMAX = 16.0
+THREAD_PAR_R = (1.25, 1.6)               # the parallel test eases in over this (R)
+THREAD_PAR_SIGMA_PX = 30.0               # neighbourhood of the parallel test (at R = 617)
+THREAD_LONG_R = (1.3, 1.7)               # the long lines ease in over this (R)
+THREAD_LIMB_PX = (12.0, 20.0)            # starts this far outside the rim edge, eased in over this (at R = 617)
+THREAD_PAD = 128                         # zero margin so a line does not wrap round the frame
+THREAD_PROFILE_OUT = True                # the limb-relative radial profile taken out of the bands (2026-11-25)
+THREAD_BOX_R = (2.8, 6.0, 6.0)           # each band only within this distance of the Sun (R), faded out over the last 0.4 R:
+                                         # the 3 px band holds nothing past ~2.4 R on the test set (0.0001 rms at 2.2-3 R) and is the
+                                         # costly one (full size)
+
+
+def _thread_ss(t):
+    t = np.clip(t, 0, 1)
+    return t * t * (3 - 2 * t)
+
+
+def _thread_lines(b, v, Nn, sel, tile, sa, esig, nt):
+    """Line averages of the band `b` (already times the mask `v`) in `nt`
+    directions; returns the coherent coefficient d, its signal-to-noise x,
+    the neighbourhood's line energy over the noise el, the direction as a
+    doubled angle th, and the mean resultant length rb."""
+    from scipy import fft as sfft
+    from .parallel import workers as _nw
+    nw = _nw(cap=8, gb_per_worker=0)
+    H, W = b.shape
+    Hp = sfft.next_fast_len(H + THREAD_PAD, real=True)
+    Wp = sfft.next_fast_len(W + THREAD_PAD, real=True)
+    Fb = sfft.rfft2(b, s=(Hp, Wp), workers=nw)
+    Fv = sfft.rfft2(v, s=(Hp, Wp), workers=nw)
+    fy = sfft.fftfreq(Hp).astype(np.float32)[:, None]
+    fx = sfft.rfftfreq(Wp).astype(np.float32)[None, :]
+    ht, wt = H // tile, W // tile
+
+    def tiles(a):
+        return a[:ht * tile, :wt * tile].reshape(ht, tile, wt, tile).transpose(0, 2, 1, 3).reshape(ht, wt, tile * tile)
+
+    def line(j):
+        th = np.pi * j / nt                       # line direction, from +x toward +y
+        al = fy * np.float32(np.sin(th)) + fx * np.float32(np.cos(th))
+        TF = np.exp(np.float32(-2 * np.pi ** 2 * sa * sa) * al * al)
+        num = sfft.irfft2(Fb * TF, s=(Hp, Wp), workers=nw)[:H, :W]
+        dn = sfft.irfft2(Fv * TF, s=(Hp, Wp), workers=nw)[:H, :W]
+        c = (num / np.maximum(dn, 0.5) * (dn > 0.5)).astype(np.float32)
+        return c, _pgauss(c * c, esig)
+
+    Emax = np.zeros((H, W), np.float32)
+    Emin = np.full((H, W), np.inf, np.float32)
+    idx = np.zeros((H, W), np.uint8)
+    Nt = np.median(tiles(Nn)[sel], axis=1)
+    madj = np.empty((nt, int(sel.sum())), np.float32)
+    for j in range(nt):
+        c, e = line(j)
+        idx[e > Emax] = j
+        np.maximum(Emax, e, out=Emax)
+        np.minimum(Emin, e, out=Emin)
+        madj[j] = 1.4826 * np.median(np.abs(tiles(c)[sel]), axis=1)
+        del c, e
+    wfl = float(np.percentile(madj.min(axis=0) / np.maximum(Nt, 1e-9), 5))
+    if not (np.isfinite(wfl) and wfl > 0):
+        raise RuntimeError("no noise level for the line averages")
+    d = np.zeros((H, W), np.float32); ws = np.zeros((H, W), np.float32)
+    cc = np.zeros((H, W), np.float32); sn_ = np.zeros((H, W), np.float32); se = np.zeros((H, W), np.float32)
+    for j in range(nt):
+        c, e = line(j)
+        w = (e / np.maximum(Emax, 1e-30)) ** 8
+        d += w * c; ws += w
+        e = e - Emin
+        cc += e * np.float32(np.cos(2 * np.pi * j / nt)); sn_ += e * np.float32(np.sin(2 * np.pi * j / nt)); se += e
+        del c, e, w
+    d /= np.maximum(ws, 1e-9)
+    rb = np.sqrt(cc * cc + sn_ * sn_) / np.maximum(se, 1e-30)
+    thm = np.arctan2(sn_, cc).astype(np.float32)   # the mean direction (doubled angle), not quantised to the step
+    del ws, cc, sn_, se, Emin, Fb, Fv
+    sn = np.maximum(Nn * np.float32(wfl), 1e-9)
+    x = np.abs(d) / sn
+    el = np.sqrt(Emax) / sn
+    return d, x, el, idx.astype(np.float32) * np.float32(2 * np.pi / nt), rb, wfl, thm
+
+
+# THE DIRECTION MAP (2026-11-25, Statistics tab "How radial is your corona?").
+# The same line analysis knows, wherever a thread stands above its noise,
+# which way it runs. From the 6 and 12 px bands (half size, short lines):
+# each pixel's mean direction (doubled angle, weighted by the layer's own
+# gates times the line energy) averaged over about the 12 px band's line
+# length; kept where that average is coherent (> THREAD_DIR_COH), at least
+# THREAD_DIR_FRAC of the neighbourhood is significant, outside the limb's
+# own bright rim (tangential, it would read as 90 deg) and in connected areas
+# of at least (THREAD_DIR_MIN_R R)^2 (isolated patches far out were residue).
+# Stored: the direction of the structure (radians from +x toward +y, the
+# image's own axes; modulo pi), NaN where not measured, half size. The tilt
+# from radial is taken in the Statistics tab about the Sun's centre.
+# Published reference for what it shows: The Astrophysical Journal 895:123
+# (2020): fine structure tilted 10 deg or more out to 3 R, radial by ~4 R.
+THREAD_DIR_FILE = "thread_dir.npz"
+THREAD_DIR_COH = 0.6
+THREAD_DIR_FRAC = 0.3
+THREAD_DIR_RIM_R = 0.05
+THREAD_DIR_MIN_R = 0.15
+
+
+def _thread_dir_save(wd, acc, vh, rh, cy, cx, R, geo, sig, sc):
+    sm = 1.9 * sig[3] * 0.5
+    C = _pgauss(acc[0], sm); S = _pgauss(acc[1], sm); Wt = _pgauss(acc[2], sm)
+    coh = np.sqrt(C * C + S * S) / np.maximum(Wt, 1e-9)
+    theta = 0.5 * np.arctan2(S, C)
+    frac = _pgauss(acc[3], sm) / np.maximum(_pgauss(vh, sm), 1e-3)
+    theta = theta.astype(np.float32)
+    rim = float(geo.get("Rmask", R + 4.0)) + THREAD_DIR_RIM_R * R
+    # away from the frame's edge (and any border no tier covers): a straight edge of the data reads
+    # as structure along it -- tangential at the top and bottom of the frame (seen on the 2023 set)
+    # (the Moon's disc counts as inside here: the limb is handled by the rim cut, not by this margin)
+    inside = ndimage.minimum_filter(((vh > 0.5) | (rh * np.float32(R) < rim)).astype(np.uint8),
+                                    size=int(2 * round(2 * sm)) + 1, mode="constant") > 0
+    ok = (frac > THREAD_DIR_FRAC) & (coh > THREAD_DIR_COH) & inside & (rh * np.float32(R) > rim)
+    lab, n = ndimage.label(ok)
+    if n:
+        sz = np.bincount(lab.ravel())
+        keep = sz >= (THREAD_DIR_MIN_R * R / 2.0) ** 2
+        keep[0] = False
+        ok = keep[lab]
+    theta[~ok] = np.nan
+    np.savez_compressed(os.path.join(wd, THREAD_DIR_FILE), theta=theta.astype(np.float16),
+                        scale=np.float32(2.0), cy=np.float32(cy), cx=np.float32(cx), R=np.float32(R))
+
+
+def build_thread_detail(wd, geo, progress=None, r_out=6.0):
+    cy, cx, R = float(geo["cy"]), float(geo["cx"]), float(geo["R"])
+    from . import promlayer as _plm
+    lp = os.path.join(wd, _plm.CORONA_LUM)
+    if not os.path.exists(lp):
+        lp = merge_lum_path(wd)
+    lum_m = np.load(lp, mmap_mode="r")
+    H, W = lum_m.shape
+    nzp = os.path.join(wd, "merge_noise.npy")
+    if not os.path.exists(nzp):
+        raise RuntimeError("no merge_noise.npy (re-stack needed)")
+    sc = R / 617.0
+    sig = []
+    for s_ in BAND_SIGMAS:                       # the filament layer's own bands
+        s_ = max(s_ * sc, SIGMA_FLOOR_PX)
+        if sig and s_ < 1.6 * sig[-1]:
+            s_ = 1.6 * sig[-1]
+        sig.append(float(s_))
+    yy = np.arange(H, dtype=np.float32)[:, None] - cy
+    xx = np.arange(W, dtype=np.float32)[None, :] - cx
+    r = np.sqrt(yy * yy + xx * xx) / np.float32(R)
+    del yy, xx
+    prof = geo.get("limb_prof")
+    if prof:
+        Rm = limb_radius_map(np.asarray(prof, np.float32), (H, W), cy, cx,
+                             float(geo.get("limb_margin", geo.get("Rmask", R + 4.0) - R))) / R
+    else:
+        Rm = np.float32(float(geo.get("Rmask", R + 4.0)) / R)
+    lum = np.asarray(lum_m, np.float32)
+    _mg = float(geo.get("limb_margin", geo.get("Rmask", R + 4.0) - R))
+    Rm, _pk = _rim_edge(lum, r, Rm, R, _mg)
+    v = ((r >= Rm) & np.isfinite(lum) & (lum > 0)).astype(np.float32)
+    lY = (np.log(np.maximum(np.nan_to_num(lum, nan=1e-6), 1e-6)) * v).astype(np.float32)
+    del lum
+    # THE LIMB-RELATIVE RADIAL PROFILE TAKEN OUT (2026-11-25), as the filament
+    # layer does (see build_band_detail): the steep fall of brightness from the
+    # rim outward is the same all round the Moon, and in the bands it read as
+    # structure running along the limb -- the direction map showed a solid ring
+    # at 90 deg there and had to stop at 1.13 Sun radii. With the profile's own
+    # bands subtracted, what is left near the limb is the loops and threads.
+    lP = None
+    if THREAD_PROFILE_OUT:
+        _rel = r * np.float32(R) - np.asarray(Rm, np.float32) * np.float32(R) + np.float32(16.0)
+        _rmax = int(r_out * R) + 32
+        _rb = np.clip(_rel.astype(np.int32), 0, _rmax)
+        _vv = v > 0
+        _cnt = np.bincount(_rb[_vv], minlength=_rmax + 1)
+        _sm = np.bincount(_rb[_vv], weights=lY[_vv].astype(np.float64), minlength=_rmax + 1)
+        _sm = sector_balanced_profile(_rb, _vv, lY, cy, cx, _sm, _cnt,
+                                      float(R) * float(np.median(Rm)) - 16.0, R)
+        _pr = (ndimage.uniform_filter1d(_sm.astype(np.float64), 3)
+               / np.maximum(ndimage.uniform_filter1d(_cnt.astype(np.float64), 3), 1e-9))
+        _prs = (ndimage.gaussian_filter1d(_sm.astype(np.float64), BAND_PROFILE_SIGMA_PX)
+                / np.maximum(ndimage.gaussian_filter1d(_cnt.astype(np.float64), BAND_PROFILE_SIGMA_PX), 1e-9))
+        _db = np.arange(_pr.size, dtype=np.float64) - 16.0
+        _bw = np.clip((_db - BAND_PROFILE_RIM_PX) / BAND_PROFILE_RIM_PX, 0.0, 1.0)
+        _bw = _bw * _bw * (3.0 - 2.0 * _bw)
+        _pr = (1.0 - _bw) * _pr + _bw * _prs
+        _xb = np.arange(_pr.size, dtype=np.float64) + 0.5
+        lP = (np.interp(np.clip(_rel, 0, _rmax).ravel(), _xb, _pr).reshape(_rel.shape).astype(np.float32)
+              * v).astype(np.float32)
+        del _rel, _rb, _vv, _cnt, _sm, _pr, _prs, _db, _bw, _xb
+    N = np.asarray(np.load(nzp, mmap_mode="r"), np.float32)
+    N = np.where(np.isfinite(N), N, 1.0).astype(np.float32)
+    # the fade: in outside the rim edge, out toward r_out; the prominences kept out
+    fade = (_thread_ss((r * np.float32(R) - np.asarray(Rm, np.float32) * np.float32(R) - THREAD_LIMB_PX[0] * sc)
+                       / (THREAD_LIMB_PX[1] * sc)) * np.clip(r_out - r, 0, 1) * v).astype(np.float32)
+    del Rm
+    pp = os.path.join(wd, "prom.npy")
+    if os.path.exists(pp):
+        pg = np.asarray(np.load(pp, mmap_mode="r"), np.float32)
+        fade *= np.clip(1.0 - 2.0 * _pgauss(np.clip(pg * 3.0, 0, 1), 4 * sc), 0, 1)
+        del pg
+
+    def half(a):
+        return a[:H // 2 * 2, :W // 2 * 2].reshape(H // 2, 2, W // 2, 2).mean(axis=(1, 3)).astype(np.float32)
+
+    # the bands, as the filament layer builds them
+    kmax = max(THREAD_BANDS)
+    bands = {}
+    prev = lY
+    prevP = lP
+    for k in range(kmax + 1):
+        den = np.maximum(_pgauss(v, sig[k]), 1e-3)
+        cur = _pgauss(lY * v, sig[k]) / den
+        curP = _pgauss(lP * v, sig[k]) / den if lP is not None else None
+        if k in THREAD_BANDS:
+            b = (prev - cur) if lP is None else ((prev - cur) - (prevP - curP))
+            b = (b * v).astype(np.float32)
+            bands[k] = half(b) if THREAD_HALF[THREAD_BANDS.index(k)] else b
+            del b
+        prev, prevP = cur, curP
+        del den
+    del prev, cur, prevP, curP, lY, lP
+    res = {False: (v, N, r), True: (half(v), half(N), half(r))}
+    res[True] = ((res[True][0] > 0.999).astype(np.float32), res[True][1], res[True][2])
+    T = BAND_NOISE_TILE
+
+    def tsel(vv, rr, t):
+        ht, wt = vv.shape[0] // t, vv.shape[1] // t
+        tv = vv[:ht * t, :wt * t].reshape(ht, t, wt, t).min(axis=(1, 3)) > 0.5
+        rt = rr[t // 2::t, t // 2::t][:ht, :wt]
+        s_ = tv & (rt > 1.3) & (rt < 3.1)
+        if s_.sum() < 50:
+            raise RuntimeError("too little corona between 1.3 and 3.1 R to measure the line noise")
+        return s_
+
+    def gains(d, x, el, th, rb, i, ref, rr):
+        y = np.clip((THREAD_TARGET / np.maximum(np.abs(d), 1e-9)) ** THREAD_P, 1.0, THREAD_GMAX)
+        ck = THREAD_C[i]
+        w = (_thread_ss((x - ck) / ck) * _thread_ss((el - THREAD_E0[i]) / 0.8)
+             * _thread_ss((rb - THREAD_RBAR[0]) / (THREAD_RBAR[1] - THREAD_RBAR[0])))
+        rc, rs, coh = ref
+        par = _thread_ss(((np.cos(th) * rc + np.sin(th) * rs) - 0.5) / 0.35) * _thread_ss((coh - 0.3) / 0.3)
+        tp = _thread_ss((rr - THREAD_PAR_R[0]) / (THREAD_PAR_R[1] - THREAD_PAR_R[0]))
+        return ((y - 1) * w * (1 - tp + tp * par) * d).astype(np.float32)
+
+    def up(a):
+        o = np.zeros((H, W), np.float32)
+        o[:H // 2 * 2, :W // 2 * 2] = np.repeat(np.repeat(a, 2, axis=0), 2, axis=1)
+        return o
+
+    F = np.zeros((H, W), np.float32)
+    ref_h = None
+    info = {}
+    _hq = res[True][0].shape
+    dir_acc = [np.zeros(_hq, np.float32) for _ in range(4)]      # w cos, w sin, w, significant
+    for k in sorted(THREAD_BANDS, reverse=True):          # coarsest first: it gives the neighbourhood's direction
+        i = THREAD_BANDS.index(k)
+        hf = THREAD_HALF[i]
+        q = 0.5 if hf else 1.0
+        vv, Nn, rr = res[hf]
+        Hq, Wq = vv.shape
+        # only the box round the Sun where this band can hold threads
+        hb = int(THREAD_BOX_R[i] * R * q) + 8
+        y0, y1 = max(0, int(cy * q) - hb), min(Hq, int(cy * q) + hb)
+        x0, x1 = max(0, int(cx * q) - hb), min(Wq, int(cx * q) + hb)
+        sl = (slice(y0, y1), slice(x0, x1))
+        b = np.ascontiguousarray(bands.pop(k)[sl])
+        vc, Nc, rc_ = vv[sl], Nn[sl], rr[sl]
+        t = T // 2 if hf else T
+        sel = tsel(vc, rc_, t)
+        s = sig[k] * q
+        if progress is not None:
+            progress.log(f"  thread detail: band {sig[k]:.1f} px...", None)
+        d, x, el, th, rb, wfl, thm = _thread_lines(b, vc, Nc, sel, t, THREAD_ALONG[i] * s, THREAD_ALONG[i] * s,
+                                                    THREAD_NT[i])
+        if hf:
+            # the direction map for the Statistics tab (see THREAD_DIR_FILE)
+            wd_ = (_thread_ss((x - THREAD_C[i]) / THREAD_C[i]) * _thread_ss((el - THREAD_E0[i]) / 0.8)
+                   * _thread_ss((rb - THREAD_RBAR[0]) / (THREAD_RBAR[1] - THREAD_RBAR[0]))
+                   * np.minimum(el * el, 100.0)).astype(np.float32)
+            dir_acc[0][sl] += wd_ * np.cos(thm)
+            dir_acc[1][sl] += wd_ * np.sin(thm)
+            dir_acc[2][sl] += wd_
+            np.maximum(dir_acc[3][sl], (wd_ > 0.5).astype(np.float32), out=dir_acc[3][sl])
+            del wd_
+        del thm
+        if ref_h is None:
+            if not hf or (y0, y1, x0, x1) != (0, Hq, 0, Wq) and THREAD_BOX_R[i] < r_out:
+                raise RuntimeError("the coarsest thread band must be a half-size band over the whole frame")
+            w3 = np.minimum(np.maximum(el * el - 1.0, 0.0), 400.0)
+            sp = THREAD_PAR_SIGMA_PX * sc * q
+            rc = _pgauss(w3 * np.cos(th), sp); rs = _pgauss(w3 * np.sin(th), sp); rn = np.maximum(_pgauss(w3, sp), 1e-6)
+            nrm = np.sqrt(rc * rc + rs * rs)
+            ref_h = (np.zeros((Hq, Wq), np.float32), np.zeros((Hq, Wq), np.float32), np.zeros((Hq, Wq), np.float32))
+            ref_h[0][sl] = rc / np.maximum(nrm, 1e-9); ref_h[1][sl] = rs / np.maximum(nrm, 1e-9); ref_h[2][sl] = nrm / rn
+            del w3, rc, rs, rn, nrm
+        if hf:
+            ref = tuple(a[sl] for a in ref_h)
+        else:
+            ref = tuple(np.ascontiguousarray(up(a)[sl]) for a in ref_h)
+        Fs = gains(d, x, el, th, rb, i, ref, rc_)
+        dl, xl, ell, thl, _rbl, wfll, _thml = _thread_lines(b, vc, Nc, sel, t, THREAD_LONG[i] * s,
+                                                            0.6 * THREAD_LONG[i] * s, THREAD_NT_LONG[i])
+        del b, _rbl, _thml
+        pick = xl > x
+        Fl = gains(np.where(pick, dl, d), np.where(pick, xl, x), np.where(pick, ell, el), np.where(pick, thl, th),
+                   rb, i, ref, rc_)
+        del d, x, el, th, rb, dl, xl, ell, thl, pick, ref
+        tl = _thread_ss((rc_ - THREAD_LONG_R[0]) / (THREAD_LONG_R[1] - THREAD_LONG_R[0]))
+        Fk = ((1 - tl) * Fs + tl * Fl) * _thread_ss((THREAD_BOX_R[i] - rc_) / 0.4)
+        del Fs, Fl, tl
+        Fq = np.zeros((Hq, Wq), np.float32)
+        Fq[sl] = Fk
+        del Fk
+        if hf:                                           # back to full size, linear
+            Fq = ndimage.zoom(Fq, 2, order=1, mode="nearest", grid_mode=True)
+            o = np.zeros((H, W), np.float32)
+            o[:Fq.shape[0], :Fq.shape[1]] = Fq[:H, :W]
+            Fq = o
+        F += Fq
+        del Fq
+        info[f"{sig[k]:.1f}"] = [round(wfl, 4), round(wfll, 4)]
+    try:
+        _thread_dir_save(wd, dir_acc, res[True][0], res[True][2], cy, cx, R, geo, sig, sc)
+    except Exception as _e:
+        _rm_quiet(os.path.join(wd, THREAD_DIR_FILE))
+        if progress is not None:
+            progress.log(f"[warn] thread detail: direction map not saved ({_e})", None)
+    del dir_acc
+    F *= fade
+    rr4 = r[::8, ::8]
+    rms = [round(float(F[::8, ::8][(rr4 > a) & (rr4 < b_)].std()), 4) for a, b_ in ((1.1, 1.3), (1.5, 2.2), (2.2, 3.0))]
+    if progress is not None:
+        progress.log("  thread detail: line noise over the noise map per band (short, long) "
+                     + ", ".join(f"{k_} px {v_[0]:.3f}/{v_[1]:.3f}" for k_, v_ in info.items())
+                     + f"; layer rms at 1.1-1.3 / 1.5-2.2 / 2.2-3.0 R {rms[0]} / {rms[1]} / {rms[2]}", None)
+    out = np.lib.format.open_memmap(os.path.join(wd, THREAD_FILE), mode="w+", dtype=np.float16, shape=(H, W))
+    out[:] = F.astype(np.float16)
+    out.flush()
+    del out
+    return {"line_noise": info, "rms_1.2_1.85_2.6R": rms, "abs_max": round(float(np.abs(F).max()), 4)}

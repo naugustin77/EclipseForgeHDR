@@ -1,0 +1,99 @@
+# EclipseForgeHDR's own constellation figures, for the faint lines in the
+# statistics card "The sky at totality". Drawn for this app.
+#
+# One constellation per line: its three-letter abbreviation, then chains of
+# stars separated by "|". Each chain is drawn star to star. A star is its
+# Bayer letter as the Bright Star Catalogue writes it (Alp, Bet, ... Ome),
+# with a superscript where needed (Pi3), or its Flamsteed number (41).
+# Without a superscript the brightest star of that letter is taken. A star of
+# another constellation is written Letter/Con (Alp/And).
+# tools/build_constellation_lines.py turns this into positions.
+
+And  Alp Del Bet Gam | Del Pi | Bet Mu Nu
+Ant  Eps Alp Iot
+Aps  Alp Del Bet Gam
+Aql  Bet Alp Gam | Alp Del Lam | Del Eta The | Del Zet Eps
+Aqr  Eps Bet Alp Gam Zet Eta | Alp The Lam Phi Psi1 | Lam Tau Del | The Iot
+Ara  The Alp Bet Gam Del Eta Zet Alp
+Ari  41 Alp Bet Gam
+Aur  Alp Bet The Bet/Tau Iot Alp | Alp Eps Zet Eta
+Boo  Alp Eps Del Bet Gam Rho Alp | Alp Eta | Alp Zet
+Cae  Del Alp Bet Gam
+Cam  Bet Alp Gam
+Cnc  Alp Del Gam Iot | Del Bet
+CVn  Alp Bet
+CMa  Bet Alp Del Eps | Del Eta | Alp Iot Gam
+CMi  Alp Bet
+Cap  Alp Bet Psi Ome Zet Del Gam Iot The Alp
+Car  Alp Chi Eps Iot Ups The | Eps Bet Ome The
+Cas  Eps Del Gam Alp Bet
+Cen  Alp Bet Eps Zet Mu Nu The Iot | Eps Gam Del | Zet Eta Kap
+Cep  Alp Bet Gam Iot Zet Alp | Bet Iot | Zet Eps Del
+Cet  Alp Lam Mu Xi2 Nu Gam Alp | Gam Del Omi Zet | Zet The Eta Iot Bet Tau Zet
+Cha  Alp Gam Bet Del Gam
+Cir  Bet Alp Gam
+Col  Eps Alp Bet Del | Bet Eta
+Com  Alp Bet Gam
+CrA  The Zet Del Bet Alp Gam Eps
+CrB  The Bet Alp Gam Del Eps Iot
+Crv  Alp Eps Gam Del Bet Eps
+Crt  Bet Alp Del Gam Bet | Del Eps The | Gam Zet Eta
+Cru  Alp Gam | Bet Del
+Cyg  Alp Gam Eta Bet | Kap Iot Del Gam Eps Zet
+Del  Eps Bet Alp Gam Del Bet
+Dor  Gam Alp Bet Del
+Dra  Bet Gam Xi Nu Bet | Xi Del Eps Chi Zet | Zet Eta The Iot Alp Kap Lam
+Equ  Alp Bet Del Gam Alp
+Eri  Bet Ome Mu Nu Omi1 Gam Pi Del Eps Eta Tau1 Tau3 Tau4 Tau5 Tau6 Tau9 Ups2 The Iot Kap Phi Chi Alp
+For  Alp Bet Nu
+Gem  Alp Bet | Alp Tau Eps Mu Eta | Bet Ups Del Zet Gam | Del Lam Xi | Bet Kap
+Gru  Gam Lam Mu1 Del1 Bet Eps Zet | Alp Bet
+Her  Eps Zet Eta Pi Eps | Zet Bet Gam | Eta Sig Tau | Pi Rho The Iot | Eps Del Alp | Del Lam Mu Xi Omi
+Hor  Alp Eta Zet Mu Bet
+Hya  Del Eps Zet Rho Eta Sig Del | Zet The Iot Alp Ups1 Lam Mu Nu Xi Bet Gam Pi
+Hyi  Alp Bet Gam Alp
+Ind  Eta Alp The Del | The Bet
+Lac  Bet Alp 5 2 6 1
+Leo  Lam Eps Mu Zet Gam Eta Alp | Gam Del Bet The Alp | Del The
+LMi  21 Bet 46
+Lep  Kap Mu Alp Bet Eps | Alp Zet Eta | Bet Gam Del
+Lib  Sig Alp Bet Gam Alp | Gam Ups Tau
+Lup  Iot Alp Bet Del Gam Eta | Gam Eps | Alp Zet
+Lyn  Alp 38 31 21 15 2
+Lyr  Alp Eps Zet Alp | Zet Del Gam Bet Zet
+Men  Alp Gam Eta Bet
+Mic  Alp Gam Eps
+Mon  Alp Zet Del Bet Gam | Del 13 Eps
+Mus  Lam Eps Alp Bet | Alp Gam | Bet Del
+Nor  Gam Eps Del Eta Gam
+Oct  Nu Bet Del Nu
+Oph  Alp Kap Del Eps Zet Eta Bet Alp | Eta The | Bet Gam
+Ori  Gam Lam Alp | Alp Zet Eps Del Gam | Zet Kap | Del Bet | Gam Pi3 | Pi1 Pi2 Pi3 Pi4 Pi5 Pi6 | Alp Mu Xi Nu
+Pav  Alp Bet Del Eta | Bet Gam | Del Eps Zet
+Peg  Alp/And Bet Alp Gam Alp/And | Alp Zet The Eps | Bet Eta Pi | Bet Mu Lam Iot Kap
+Per  Eta Gam Alp Del Eps Xi Zet | Alp Kap Bet Rho
+Phe  Eps Alp Kap Bet Gam Del | Bet Zet
+Pic  Alp Gam Bet
+Psc  Gam The Iot Lam Kap Gam | Iot Ome Del Eps Zet Mu Nu Alp | Alp Omi Eta Phi Ups Tau
+PsA  Alp Del Gam Bet Mu Eps Alp
+Pup  Xi Rho Zet Sig Pi Xi | Sig Tau Nu Pi
+Pyx  Bet Alp Gam
+Ret  Alp Bet Del Eps Alp
+Sge  Alp Del Gam | Bet Del
+Sgr  Gam Del Eps Gam | Del Lam Phi Del | Phi Sig Tau Zet Phi | Zet Eps
+Sco  Nu Bet Del Pi Rho | Del Sig Alp Tau Eps Mu Zet Eta The Iot Kap Lam Ups
+Scl  Alp Del Gam Bet
+Sct  Bet Alp Gam
+Ser  Gam Bet Kap Gam | Bet Iot Del Alp Eps Mu | Nu Xi Eta The
+Sex  Gam Alp Bet
+Tau  Zet Alp The2 Gam Del Eps Bet | Gam Lam Xi Omi
+Tel  Eps Alp Zet
+Tri  Alp Bet Gam Alp
+TrA  Alp Bet Gam Alp
+Tuc  Alp Gam Bet Zet Eps Gam
+UMa  Eta Zet Eps Del Alp Bet Gam Del | Gam Chi Psi Mu Lam | Chi Nu Xi | Alp 23 Omi Ups The Kap Iot
+UMi  Alp Del Eps Zet Bet Gam Eta Zet
+Vel  Gam Del Kap Phi Mu Psi Lam Gam
+Vir  Bet Eta Gam Del Eps | Gam The Alp Zet Del | Zet Tau | Alp Iot Mu
+Vol  Alp Bet Eps Gam Del Eps | Gam Zet
+Vul  Alp 13

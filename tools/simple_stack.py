@@ -344,7 +344,7 @@ def main(argv=None):
         print("TO USE IT IN THE APP: in EFHDR, leave the raw folder empty, put "
               "this FITS in")
         print("the \"or import one HDR\" field, and Start. You get MGN, FNRGF, "
-              "NAFE, Pellett")
+              "NAFE, the tangential filter")
         print("and every render control, applied to this merge instead of the "
               "app's own.")
     return 0

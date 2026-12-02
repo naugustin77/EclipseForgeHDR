@@ -326,7 +326,7 @@ pipeline. It uses:
   a different and arguably better matched filter for this. Independent
   confirmation of item 1.
 - **Linear fits of each exposure to a reference** for the HDR combine — the
-  same family as LDIC and as the talk's LinearFit (§6), and confirmation that
+  same family as LDIC and as the talk's linear fit (§6), and confirmation that
   a per-image affine transform is the standard approach rather than one scalar.
 - **Enhanced unsharp masking with partial convolution**, kernels excluding
   Moon-contaminated pixels — we do this in MGN already.
@@ -352,16 +352,16 @@ the talk's. That was wrong, and the error was on the colour axis.** It was writt
 from a second-hand summary rather than from the talk itself. Corrected here
 after watching the talk in full.
 
-Source: "Advanced Solar Eclipse Photography" (conference talk, on YouTube; full
-reference in the README). Described below in our own words; nothing from it is reproduced
+Source: a conference talk on eclipse HDR processing (see the README's
+references). Described below in our own words; nothing from it is reproduced
 here.
 
-The talk's combine is a `LinearFit` of each exposure against its
+The talk's combine is a linear fit of each exposure against its
 neighbour, plus a trapezoid weight. Three things about it that the earlier
 summary missed:
 
 - The fit returns a **slope and an offset**, not a slope alone.
-- That `LinearFit` is **per channel**. Three slopes, three offsets.
+- That linear fit is **per channel**. Three slopes, three offsets.
 - The reference is the **longest** exposure, and the chain runs 2→1, 3→2, 4→3 rather
   than fitting everything to the reference, accepting the risk of propagating an
   error down the chain because adjacent frames overlap best.
@@ -406,7 +406,7 @@ chained over 13 links is a +-3.6% random walk, and the pattern dissolves when
 the links are read individually. Full result in TODO item 0c.
 
 **None of that is a reason not to implement the published method, and 0.22.43 does.**
-`_hill_chain` fits slope and offset per channel between neighbouring exposures
+`_linfit_chain` fits slope and offset per channel between neighbouring exposures
 with outlier rejection and chains from the longest, as described. It is
 selectable, not default. The reasoning is deliberate and worth keeping:
 

@@ -2,7 +2,7 @@
 
 For people who already have a merged corona image -- from a stacking program,
 astronomy processing software, an image editor, or from this app's own aligned tier TIFFs -- and want
-MGN, FNRGF, NAFE-VN, the inner-corona layer, Pellett and the prominence gate
+MGN, FNRGF, NAFE-VN, the inner-corona layer, the tangential filter and the prominence gate
 without going through stacking again. It also sidesteps every stage that can
 fail on an awkward bracket, which is why it exists.
 

@@ -42,7 +42,7 @@ from .parallel import gaussian_filter as _pgauss   # scipy's, on several threads
 STARS_FILE = "stars.json"
 # A change here that alters WHICH stars are found must also bump detail.LAYER_BUILD:
 # the stars are lifted out of the corona while the layers are built (detail.py).
-STARS_BUILD = 11               # 11: the frames' time from the folder scan on a first run, before report.json exists (2026-11-12). 10: no star without a catalogue solution; a deeper catalogue pass for long lenses (2026-11-12). 9: a faint candidate no longer raises the missing-star bar of a solution; such matches are dropped instead (2026-11-12). 8: catalogue to mag 10, faint candidates confirmed only down to the depth the picture reaches (2026-10-18). 7: green-only test from 5 sigma (a single warm green photosite on one test set passed as a star at G 7.0 sigma, 2026-10-16). 6: two-star catalogue check with the site known, faint (4.5-5 sigma) candidates confirmable (2026-10-10). 5: sensor artefacts rejected by colour and profile (2026-10-10). 4: catalogue numbers and the main streamers for the sky map. 3: observing site and time used when given (observer.py). 2: checked against the bundled ecliptic catalogue (starcat.py)
+STARS_BUILD = 13               # 13: a solution with many stars judged by the middle two thirds of its brightness spread and allowed one missing star in twenty (starcat._zp_spread, _miss_allowed; a 120 mm wide-field stack went from 0 to 75 stars, 2026-11-27). 12: stars trailed in the stack (the same streak in every one) are kept as candidates; a catalogue star counts as present when its signal lies within the fit's own tolerance of the predicted place (2026-11-23). 11: the frames' time from the folder scan on a first run, before report.json exists (2026-11-12). 10: no star without a catalogue solution; a deeper catalogue pass for long lenses (2026-11-12). 9: a faint candidate no longer raises the missing-star bar of a solution; such matches are dropped instead (2026-11-12). 8: catalogue to mag 10, faint candidates confirmed only down to the depth the picture reaches (2026-10-18). 7: green-only test from 5 sigma (a single warm green photosite on one test set passed as a star at G 7.0 sigma, 2026-10-16). 6: two-star catalogue check with the site known, faint (4.5-5 sigma) candidates confirmable (2026-10-10). 5: sensor artefacts rejected by colour and profile (2026-10-10). 4: catalogue numbers and the main streamers for the sky map. 3: observing site and time used when given (observer.py). 2: checked against the bundled ecliptic catalogue (starcat.py)
 SIGMAS = (0.6, 1.0, 1.5, 2.25)        # band-pass widths, binned px (R ~ 300 px)
 RMIN = 1.4                             # inner limit, lunar radii
 Z_FLOOR = 6.0
@@ -54,6 +54,20 @@ Z_POSSIBLE = 5.0
 # stack fell to just under 5 in the next, and the match lost its third star.
 Z_VERIFY = 4.5
 ELL_MAX = 0.4
+# TRAILED STARS (2026-11-23). When the camera moved during the long exposures
+# every star is the same short streak, and the roundness test dropped the
+# brightest of them (elongation 0.41-0.50 against the 0.4 limit, at 10-21
+# sigma, on one test stack whose single frames show the streak already). A
+# streak is told from an artefact by being COMMON: when at least TRAIL_MIN_N
+# sky candidates of TRAIL_Z sigma or more are elongated along one direction
+# (within TRAIL_AXIS_TOL degrees), candidates elongated along that direction
+# pass up to ELL_TRAIL_MAX. They are still only candidates: nothing becomes a
+# star without the catalogue. Round stars never trigger it.
+ELL_TRAIL_MAX = 0.75
+TRAIL_ELL_MIN = 0.2
+TRAIL_Z = 6.0
+TRAIL_MIN_N = 3
+TRAIL_AXIS_TOL = 15.0
 PEAKFRAC_MAX = 0.12
 CLUTTER_MAX = 1.5
 FORCED_ADD = False             # catalogue stars missed by the search are NOT added (verify only)
@@ -116,7 +130,7 @@ def _local_rms(D, blk=32):
     return np.maximum(out[:H, :W], 1e-12)
 
 
-def _shape(img, y, x, s):
+def _shape(img, y, x, s, axis=False):
     r = int(max(4, 3 * s))
     w = img[y - r:y + r + 1, x - r:x + r + 1].astype(np.float64)
     bg = np.median(img[max(0, y - 3 * r):y + 3 * r + 1, max(0, x - 3 * r):x + 3 * r + 1])
@@ -129,7 +143,27 @@ def _shape(img, y, x, s):
     sxy = (v * (yy - my) * (xx - mx)).sum() / t
     tr, det = syy + sxx, syy * sxx - sxy ** 2
     q = np.sqrt(max(tr * tr / 4 - det, 0))
+    if axis:
+        # direction of the long axis, degrees from +x towards +y (rows), 0..180
+        return float(2 * q / (tr + 1e-12)), float(np.degrees(0.5 * np.arctan2(2 * sxy, sxx - syy)) % 180.0)
     return float(2 * q / (tr + 1e-12))
+
+
+def _common_trail(cands):
+    """The direction (deg) a set of elongated candidates share, and how many
+    share it, or (None, 0): at least TRAIL_MIN_N of them within TRAIL_AXIS_TOL
+    of their own mean direction."""
+    ax = np.array([c["axis"] for c in cands], np.float64)
+    if len(ax) < TRAIL_MIN_N:
+        return None, 0
+    best = (None, 0)
+    for a0 in ax:                       # each candidate's direction as the trial centre
+        d = np.abs((ax - a0 + 90.0) % 180.0 - 90.0)
+        m = d <= TRAIL_AXIS_TOL
+        if m.sum() > best[1]:
+            mean = np.degrees(0.5 * np.angle(np.exp(2j * np.radians(ax[m])).mean())) % 180.0
+            best = (float(mean), int(m.sum()))
+    return best if best[1] >= TRAIL_MIN_N else (None, 0)
 
 
 def _artefact_metrics(L, RGB, y, x, f):
@@ -151,7 +185,7 @@ def _artefact_metrics(L, RGB, y, x, f):
     sd = 1.4826 * float(np.median(np.abs(P[ann] - bg))) + 1e-30
     flux = float((P[ap] - bg).sum())
     out = dict(pof=float((P[16, 16] - bg) / flux) if flux > 0 else 1.0,
-               flux_snr=flux / (sd * np.sqrt(ap.sum())))
+               flux_snr=flux / (sd * np.sqrt(ap.sum())), flux=flux)
     if RGB is not None:
         Q = np.asarray(RGB[y - 16:y + 17, x - 16:x + 17], np.float64)
         ap3 = r <= 3
@@ -277,8 +311,9 @@ def find(wd, progress=None):
             w = sign * np.asarray(L[max(0, Y - 3):Y + 4, max(0, X - 3):X + 4], np.float64)
             bw = np.median(sign * np.asarray(L[max(0, Y - 20):Y + 21, max(0, X - 20):X + 21], np.float64))
             v = np.clip(w - bw, 0, None)
+            _el, _ax = _shape(img, int(y), int(x), s, axis=True)
             rows.append(dict(y=Y, x=X, z=float(Zm[y, x]), sigma=float(s * f),
-                             ell=_shape(img, int(y), int(x), s),
+                             ell=_el, axis=_ax,
                              peakfrac=float(v.max() / (v.sum() + 1e-12)),
                              clutter=clutter(int(y), int(x)),
                              r=float(rr[y, x]),
@@ -292,11 +327,26 @@ def find(wd, progress=None):
     # because hot-pixel residue sits at 0.12-0.15 (one test stack)
     pf_max = PEAKFRAC_MAX if ksc >= 0.6 else min(0.3, PEAKFRAC_MAX / ksc)
 
-    def shape_ok(c):
-        return c["ell"] < ELL_MAX and c["peakfrac"] < pf_max
-
     def sky(c):
         return np.isfinite(c["clutter"]) and c["clutter"] < CLUTTER_MAX * cref
+
+    # stars trailed alike (see ELL_TRAIL_MAX)
+    trail_axis, trail_n = _common_trail([c for c in res["pos"] if c["z"] >= TRAIL_Z and sky(c)
+                                         and c["peakfrac"] < pf_max
+                                         and TRAIL_ELL_MIN <= c["ell"] < ELL_TRAIL_MAX])
+    if trail_axis is not None:
+        _log(progress, f"stars: {trail_n} candidates are short streaks along one direction "
+                       f"({trail_axis:.0f} deg) - the stars are trailed in the stack; "
+                       f"streaks along it are kept as candidates", None)
+
+    def along_trail(c):
+        return (trail_axis is not None and c["ell"] < ELL_TRAIL_MAX
+                and abs((c["axis"] - trail_axis + 90.0) % 180.0 - 90.0) <= TRAIL_AXIS_TOL)
+
+    def shape_ok(c):
+        return (c["ell"] < ELL_MAX or (c.get("_pos") and along_trail(c))) and c["peakfrac"] < pf_max
+    for c in res["pos"]:
+        c["_pos"] = True                # the trail rule is for the candidates, not the noise estimate
 
     negz = [c["z"] for c in res["neg"] if shape_ok(c) and sky(c)]
     t = max(Z_FLOOR, (max(negz) + 0.25) if negz else Z_FLOOR)
@@ -315,9 +365,12 @@ def find(wd, progress=None):
             cls = "star"
         else:
             cls = "possible"
-        c = {k: (round(v, 3) if isinstance(v, float) else v) for k, v in c.items()}
+        _tr = c["ell"] >= ELL_MAX
+        c = {k: (round(v, 3) if isinstance(v, float) else v) for k, v in c.items() if k != "_pos"}
         c["clutter"] = round(c["clutter"] / cref, 2)
         c["class"] = cls
+        if _tr:
+            c["trailed"] = True
         out.append(c)
     # ARTEFACT TEST, part 1 (colour): before the catalogue, so a sensor defect
     # takes no part in the match
@@ -332,6 +385,7 @@ def find(wd, progress=None):
             continue
         c["pof"] = round(m["pof"], 4)
         c["flux_snr"] = round(m["flux_snr"], 1)
+        c["flux"] = float(m["flux"])
         if "rgb_snr" in m:
             c["rgb_snr"] = [round(v, 1) for v in m["rgb_snr"]]
         why = _colour_artefact(m) if c["class"] in ("star", "possible", "faint") else None
@@ -389,7 +443,8 @@ def find(wd, progress=None):
                 n_corona=sum(1 for c in out if c["class"] == "corona"),
                 n_artefact=sum(1 for c in out if c["class"] == "artefact"),
                 catalogue=cat, streamers=strm, shape=[int(H), int(W)],
-                moon=[float(g["cy"]), float(g["cx"]), float(g["R"])], stars=out)
+                moon=[float(g["cy"]), float(g["cx"]), float(g["R"])], stars=out,
+                trail=({"axis_deg": round(trail_axis, 1), "n": trail_n} if trail_axis is not None else None))
     return meta
 
 
@@ -430,7 +485,10 @@ def _catalogue_check(wd, g, out, Zpos, f, shape, sky_ok, progress=None):
             return {"status": "no timestamp in report.json and no observing time given"}
         H2, W2 = Zpos.shape
 
-        def zfun(y, x, w=3):
+        def zfun(y, x, w=3, px=None):
+            # px: a search radius in full-resolution pixels instead of w
+            if px is not None:
+                w = max(w, int(np.ceil(float(px) / f)))
             yb, xb = int(round(y / f)), int(round(x / f))
             if not (0 <= yb < H2 and 0 <= xb < W2):
                 return 0.0
@@ -452,7 +510,11 @@ def _catalogue_check(wd, g, out, Zpos, f, shape, sky_ok, progress=None):
             _nf = lambda s_: int(s_.get("matches", 0)) if s_ else 0
             st_t = {k: v for k, v in site.items() if k not in ("lat", "lon", "lat_text", "lon_text", "height_m")}
             sol_t = _sc.match(dets, g, ts, shape, zfun=zfun, progress=progress, site=st_t)
-            if _nm(sol_t) >= _nm(sol) + 2:
+            # "CLEARLY MORE" GROWS WITH THE NUMBER OF STARS (2026-11-27): two more
+            # was the margin for solutions of three to six stars; a wide-field
+            # stack matched 95 stars with the place and 98 without, and the
+            # place was called wrong. Now two more, or 15 % more.
+            if _nm(sol_t) >= _nm(sol) + max(2, int(np.ceil(0.15 * _nm(sol)))):
                 if _nm(sol):
                     _cmp = f"{_nm(sol)} vs {_nm(sol_t)} matches"
                 elif _nf(sol):

@@ -14,8 +14,8 @@ terms of d, l1, l2 and mu are not printed there and are 0 here (they are
 below 1e-7 for every eclipse of the century).
 
 THE CALCULATION follows the Explanatory Supplement to the Astronomical
-Almanac (1961, ch. 9) as used by Espenak's and O'Byrne's local-circumstance
-codes: the observer's place in the fundamental plane (xi, eta, zeta) from
+Almanac (1961, ch. 9), as published local-circumstance codes do: the
+observer's place in the fundamental plane (xi, eta, zeta) from
 geodetic latitude, longitude and height; mid-eclipse where the shadow axis
 passes closest (Newton steps); total where that distance is inside the
 umbra's radius on the observer's plane, |L2'|; second and third contact from
@@ -25,8 +25,7 @@ Lunar limb profile is not modelled (NASA: limits move 1-3 km, durations
 status notes): mid-totality to the second, durations within 1 s.
 
 THE CITIES (eclipse_cities.json, built by tools/build_eclipse_cities.py):
-GeoNames (geonames.org, CC BY 4.0) populated places, as Stellarium ships
-them (data/base_locations.bin.gz): name, region, population, latitude,
+GeoNames (geonames.org, CC BY 4.0) populated places: name, region, population, latitude,
 longitude, elevation, IANA time zone; country from the time zone
 (tzdata zone.tab). Every place inside a path of totality with at least
 POP_MIN inhabitants, plus a few smaller places added by hand.
@@ -213,6 +212,25 @@ def _state(E, t, rsp, rcp, lon_e):
     return u, v, a, b, L1, L2, zeta, d, H
 
 
+def magnitude_series(date, lat, lon, ut_hours, height_m=0.0):
+    """The eclipse's magnitude (the share of the Sun's diameter covered) at a
+    place at each of the given UT hours on the eclipse date; 0 outside the
+    eclipse. Same geometry as local()."""
+    E = ECLIPSES[date]
+    phi = lat * D2R
+    U = math.atan(0.99664719 * math.tan(phi))
+    h = (height_m or 0.0) / 6378140.0
+    rsp = 0.99664719 * math.sin(U) + h * math.sin(phi)
+    rcp = math.cos(U) + h * math.cos(phi)
+    out = []
+    for ut in ut_hours:
+        t = float(ut) - E["t0"] + E["dT"] / 3600.0
+        u, v, a, b, L1, L2, zeta, d, H = _state(E, t, rsp, rcp, lon)
+        m = math.hypot(u, v)
+        out.append(max(0.0, (L1 - m) / (L1 + L2)) if (L1 + L2) and zeta > 0 and m < L1 else 0.0)
+    return out
+
+
 def local(date, lat, lon, height_m=0.0):
     """Local circumstances at a place (geodetic lat, lon east-positive, deg).
     Returns dict: total (bool), mid_ut (hours UT on the eclipse date),
@@ -341,15 +359,88 @@ def _ground(E, t, off):
     return round(lat, 4), round((lon + 540.0) % 360.0 - 180.0, 4)
 
 
+def shadow_motion(date, lat, lon, height_m=0.0, dt_s=60.0):
+    """How the Moon's shadow crosses a place: the centre line's ground point
+    dt_s before and after the place's mid-eclipse. Returns dict(from_az: the
+    direction it comes from, degrees from north; to_az; speed_km_s along the
+    ground; mid_ut) or None where the centre line is not on the ground then.
+    The centre line's speed: near the edges of the path the umbra's edge
+    passes a little differently, never by much."""
+    E = ECLIPSES[date]
+    loc = local(date, lat, lon, height_m)
+    t = loc["mid_ut"] - E["t0"] + E["dT"] / 3600.0
+    a, b = _ground(E, t - dt_s / 3600.0, 0.0), _ground(E, t + dt_s / 3600.0, 0.0)
+    if not a or not b:
+        return None
+    la1, la2, dl = math.radians(a[0]), math.radians(b[0]), math.radians(b[1] - a[1])
+    to_az = math.degrees(math.atan2(math.sin(dl) * math.cos(la2),
+                                    math.cos(la1) * math.sin(la2) - math.sin(la1) * math.cos(la2) * math.cos(dl))) % 360.0
+    return dict(from_az=round((to_az + 180.0) % 360.0, 1), to_az=round(to_az, 1),
+                speed_km_s=round(_km(a, b) / (2.0 * dt_s), 3), mid_ut=loc["mid_ut"])
+
+
+def shadow(date, ut_h, n=360):
+    """The outline of the Moon's umbra on the ground (geodetic lat, lon; sea
+    level) at ut_h (hours UT on the eclipse date): the points whose distance
+    from the shadow axis in the fundamental plane is |L2| at their own height
+    in the shadow cone, round the axis. Points that do not converge (the
+    shadow running off the Earth's edge at sunrise or sunset) are left out.
+    Same geometry as local() and _ground()."""
+    E = ECLIPSES[date]
+    t = ut_h - E["t0"] + E["dT"] / 3600.0
+    c = _ground(E, t, 0.0)
+    if c is None:
+        return []
+    out = []
+    for k in range(n):
+        th = 2.0 * math.pi * k / n
+        cs, sn = math.cos(th), math.sin(th)
+
+        def f(la, lo):
+            rsp, rcp = _obs(la)
+            u, v, a, b, L1, L2, zeta, dd, HH = _state(E, t, rsp, rcp, lo)
+            return u - abs(L2) * cs, v - abs(L2) * sn, zeta
+        lat, lon = c
+        ok = False
+        for _ in range(40):
+            fu, fv, z = f(lat, lon)
+            if abs(fu) < 1e-10 and abs(fv) < 1e-10:
+                ok = z > 0
+                break
+            e = 1e-4
+            a1, b1, _ = f(lat + e, lon)
+            a2, b2, _ = f(lat, lon + e)
+            j11, j21 = (a1 - fu) / e, (b1 - fv) / e
+            j12, j22 = (a2 - fu) / e, (b2 - fv) / e
+            det = j11 * j22 - j12 * j21
+            if abs(det) < 1e-16:
+                break
+            dla, dlo = (fu * j22 - fv * j12) / det, (fv * j11 - fu * j21) / det
+            big = max(abs(dla), abs(dlo))
+            if big > 1.0:
+                dla, dlo = dla / big, dlo / big
+            lat, lon = lat - dla, lon - dlo
+            if abs(lat) > 89.9:
+                break
+        if ok:
+            out.append((round(lat, 4), round((lon + 540.0) % 360.0 - 180.0, 4)))
+    return out
+
+
 _PATHS = {}
 
 
-def path(date, step_min=1.0):
+def path(date, step_min=1.0, fine=False):
     """The path of totality for the map: {"central": [[lat, lon], ...],
     "north": [...], "south": [...]} in time order, sea level. Limits follow
-    the umbra's edge across the track at each instant."""
-    if date in _PATHS:
-        return _PATHS[date]
+    the umbra's edge across the track at each instant.
+    fine: points at most 3 km apart and within 20 m of the true line, and 61
+    points across each end (for the close-up map of the statistics tab, where
+    the 40 km steps of the overview showed as corners); about 4 s once."""
+    key = (date, bool(fine))
+    if key in _PATHS:
+        return _PATHS[key]
+    mk, dk, ncap = (3.0, 0.02, 30) if fine else (40.0, 0.15, 10)
     E = ECLIPSES[date]
     out = {"central": [], "north": [], "south": [], "date": date, "name": E["name"]}
     # each line on the 1-minute grid, then refined where neighbours lie more
@@ -357,8 +448,8 @@ def path(date, step_min=1.0):
     # ground (several km/s at a low Sun) and a minute is hundreds of km there
     ts = _times(E, step_min)
     tc = [t for t in ts if _ground(E, t, 0.0)]
-    out["central"] = _track(E, 0.0, tc)
-    a_, b_ = _track(E, 1.0, tc), _track(E, -1.0, tc)
+    out["central"] = _track(E, 0.0, tc, dev_km=dk, max_km=mk)
+    a_, b_ = _track(E, 1.0, tc, dev_km=dk, max_km=mk), _track(E, -1.0, tc, dev_km=dk, max_km=mk)
     # which limit is the northern one: the side with the higher mean latitude
     ma = sum(p[0] for p in a_) / len(a_) if a_ else 0
     mb = sum(p[0] for p in b_) / len(b_) if b_ else 0
@@ -370,15 +461,15 @@ def path(date, step_min=1.0):
     # Ordered from the north limit to the south limit.
     out["start_cap"], out["end_cap"] = [], []
     if tc:
-        for k in range(21):
-            f = north_off * (1.0 - k / 10.0)
+        for k in range(2 * ncap + 1):
+            f = north_off * (1.0 - k / float(ncap))
             for first, key in ((True, "start_cap"), (False, "end_cap")):
                 t_edge = _edge(E, f, tc[0] if first else tc[-1], first, step_min)
                 if t_edge is not None:
                     g = _ground(E, t_edge, f)
                     if g:
                         out[key].append(list(g))
-    _PATHS[date] = out
+    _PATHS[key] = out
     return out
 
 

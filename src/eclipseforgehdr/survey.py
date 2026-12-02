@@ -810,11 +810,25 @@ def preview_stage(rec, wd, cache=None, progress=None, stop=None):
     # test set's contact frames the disc was not found at all in two of
     # three and came out 10 % too large in the third, while white clipping
     # outside the limb was no larger than a prominence gives on other sets.
+    # ONLY NEAR AN END OF THE SET (2026-11-27). A diamond ring or beads
+    # exist only at second and third contact. On a 120 mm wide-field set the
+    # preview found no disc in 49 of 77 one-second frames in mid-totality:
+    # a 33 px Moon in a corona clipped over more than two Moon discs. All of
+    # them were marked as contact frames and taken out of the stack (62 frames
+    # with their neighbours), and the result got much worse. A frame whose
+    # preview shows no disc in mid-totality stays in; the run measures its
+    # Moon on the full frame.
+    _t_lo = frames[0].get("t") if frames else None
+    _t_hi = frames[-1].get("t") if frames else None
     for f in bad:
         if not f.get("pv") or f["pv"].get("err") != "no lunar disc found":
             continue
         k = gkey(f)
         if k in by_exp or any(kk > k for kk in ladder):
+            _t = f.get("t")
+            if (timed and _t is not None and _t_lo is not None and _t_hi is not None
+                    and min(_t - _t_lo, _t_hi - _t) > SPOT_END_S):
+                continue
             f["flag"] = "no complete dark disc in its preview"
             flagged.append(f)
     # A BEAD IS THERE IN THE SHORT EXPOSURES TOO. A prominence that the Moon
@@ -1328,6 +1342,12 @@ def run(folder, wd, progress=None, stop=None, previews=True):
     rec = exif_stage(folder, wd, cache)
     _save_cache(wd, cache)
     rec["done"] = False
+    if previews and rec.get("fits"):
+        try:
+            fits_ladder_stage(rec, wd, cache, progress, stop)
+        except Exception as e:
+            rec["items"].append({"level": "info", "title": "Exposure data",
+                                 "text": f"not checked ({type(e).__name__}: {e})", "act": None})
     if previews:
         n1 = len(rec["items"])
         try:
@@ -1343,6 +1363,126 @@ def run(folder, wd, progress=None, stop=None, previews=True):
             rec["items"].append({"level": "info", "title": "Preview checks",
                                  "text": f"not available ({type(e).__name__}: {e})", "act": None})
             rec["done"] = True
+    return rec
+
+
+# EXPOSURE LABELS AGAINST WHAT THE FRAMES RECORDED (2026-11-25). FITS frames
+# carry no camera preview, so the preview stage reads nothing from them, and
+# the run was the first to find out when their exposure times were wrong: a
+# FITS set whose EXPTIME were group labels set by hand (steps of exactly
+# x1.5, the header comment "Manual group assignment") was stacked by shutter
+# speed and came out with arcs where the exposures join. Here, before the
+# run: one frame per labelled exposure, block-averaged to ~400 px, each
+# exposure's brightness against the next one's on the pixels both record in
+# their linear range (2-80 % of the frame's own maximum, above its dark
+# floor); the measured steps chained into a ladder and set against the
+# labels' ladder, anchored at the median exposure. On that set this read the
+# shortest exposure x6.0 brighter than its label (the run measured x6.05)
+# in 2.5 s for 23 frames.
+LADDER_BLOCK_W = 400          # px across after block-averaging
+LADDER_LIMIT = 2.0            # an exposure this far off its label (either way) -> wrong exposure data
+
+
+def _ladder_small(path):
+    from .fits import read_fits
+    d, _ = read_fits(path)
+    d = np.asarray(d, np.float32)
+    if d.ndim == 3:
+        d = d.mean(0) if d.shape[0] in (3, 4) else d.mean(-1)
+    top = float(np.nanmax(d))
+    B = max(4, int(d.shape[1] // LADDER_BLOCK_W))
+    h, w = d.shape[0] // B * B, d.shape[1] // B * B
+    a = d[:h, :w].reshape(h // B, B, w // B, B).mean(axis=(1, 3))
+    p = float(np.percentile(a, 0.5))
+    return a - p, top - p
+
+
+def fits_ladder_stage(rec, wd, cache=None, progress=None, stop=None):
+    """Adds the exposure-label check for FITS sets to a stage-1 record."""
+    frames = [f for f in (rec.get("frames") or []) if f.get("sec")]
+    groups = {}
+    for f in frames:
+        groups.setdefault(_key(f["sec"]), []).append(f)
+    keys = sorted(groups, key=lambda k: groups[k][0]["sec"])
+    if len(keys) < 3:
+        return rec
+    pick = []
+    for k in keys:
+        g = sorted(groups[k], key=lambda f: f["name"])
+        pick.append(g[len(g) // 2])
+    cache = cache if cache is not None else _load_cache(wd)
+    try:
+        ck = "|".join(f["name"] + ":" + _sig(f["path"]) for f in pick)
+    except OSError:
+        return rec
+    c = cache.get("ladder") or {}
+    if c.get("key") != ck:
+        small = []
+        for i, f in enumerate(pick):
+            if stop is not None and stop():
+                return rec
+            try:
+                small.append(_ladder_small(f["path"]))
+            except Exception:
+                small.append(None)
+            if progress is not None:
+                progress(i + 1, len(pick))
+        links = []
+        for a, b in zip(small, small[1:]):
+            if a is None or b is None or a[0].shape != b[0].shape:
+                links.append(None)
+                continue
+            A, ma = a
+            Bb, mb = b
+            ok = (A > 0.02 * ma) & (A < 0.8 * ma) & (Bb > 0.02 * mb) & (Bb < 0.8 * mb)
+            links.append(float(np.median(Bb[ok] / A[ok])) if int(ok.sum()) >= 200 else None)
+        c = {"key": ck, "links": links}
+        cache["ladder"] = c
+        _save_cache(wd, cache)
+    links = c.get("links") or []
+    secs = [pick[i]["sec"] for i in range(len(pick))]
+    # chain the measured steps against the labels' steps; a missing link
+    # breaks the chain, so each unbroken run is judged on its own
+    dev, runs, cur = [], [], [0.0]
+    for i, L in enumerate(links):
+        if L is None or not (L > 0):
+            runs.append(cur)
+            cur = [0.0]
+            continue
+        cur.append(cur[-1] + float(np.log(L / (secs[i + 1] / secs[i]))))
+    runs.append(cur)
+    worst = 0.0
+    for r_ in runs:
+        if len(r_) < 3:
+            continue
+        r_ = np.asarray(r_) - float(np.median(r_))
+        worst = max(worst, float(np.max(np.abs(r_))))
+        dev.append(r_)
+    rec["ladder"] = {"links": [None if L is None else round(L, 3) for L in links],
+                     "labels": [round(secs[i + 1] / secs[i], 3) for i in range(len(secs) - 1)],
+                     "worst": round(float(np.exp(worst)), 2)}
+    if not dev:
+        return rec
+    items = rec["items"]
+    if worst > np.log(LADDER_LIMIT):
+        # where the chain sits furthest from its labels, for the text
+        r0 = max(dev, key=lambda r_: float(np.max(np.abs(r_))))
+        rec["suggest"]["tier_mode"] = {
+            "value": "measured", "labels": True,
+            "why": (f"the exposure times do not match what the frames recorded (one exposure "
+                    f"x{np.exp(worst):.1f} off its time)")}
+        items.append({"level": "warn", "title": "Exposure data",
+                      "text": (f"the exposure times in the files do not match the brightness the frames "
+                               f"recorded: measured from one exposure to the next, one exposure is "
+                               f"x{np.exp(worst):.1f} off its time. Exposure times set by hand (FITS group "
+                               f"labels) do this. Tiers: By measured brightness (tab 2) groups the frames "
+                               f"by what they recorded"),
+                      "act": {"tab": 2}})
+    else:
+        items.append({"level": "ok", "title": "Exposure data",
+                      "text": (f"the exposure times match the brightness the frames recorded "
+                               f"(within x{np.exp(worst):.2f}, measured from one exposure to the next)"),
+                      "act": None})
     return rec
 
 
@@ -1378,14 +1518,20 @@ def guidance(rec):
         what = " and ".join(k for k in ("ISO", "Aperture") if k in mx) or "ISO"
         settings.append({"id": "tierMode", "value": "measured", "name": "Tiers",
                          "label": "By measured brightness",
-                         "why": f"{what} changes within the set: grouped by shutter speed, frames that recorded "
-                                "different light would be averaged together",
+                         "why": ((sug["tier_mode"].get("why") or "") + ": grouped by shutter speed, the "
+                                 "exposures would join at the wrong brightness"
+                                 if sug["tier_mode"].get("labels") else
+                                 f"{what} changes within the set: grouped by shutter speed, frames that recorded "
+                                 "different light would be averaged together"),
                          # what to look at after the run, and the way back
                          # (grouping.by_brightness logs every split and merge)
                          "check": "After the run, the log line \"tiers by measured brightness\" and the lines "
                                   "under it show which shutter speeds were split and which frames were put "
-                                  "together. Each tier should be one combination of shutter speed, ISO and "
-                                  "aperture you shot. If not, set Tiers back to By shutter speed (new stack)"})
+                                  "together. "
+                                  + ("Each tier should hold the frames of one exposure you shot."
+                                     if sug["tier_mode"].get("labels") else
+                                     "Each tier should be one combination of shutter speed, ISO and "
+                                     "aperture you shot. If not, set Tiers back to By shutter speed (new stack)")})
     elif rec.get("ladder") and not rec.get("fits"):
         # TIERS FROM THE CAMERA (2026-11-14): the guide also says when a
         # setting left over from another folder is wrong here. "By measured

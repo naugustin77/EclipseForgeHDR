@@ -1,20 +1,21 @@
 # EclipseForgeHDR
 
-**High-Dynamic-Range Solar Eclipse Image Processing** — version 0.33.0
+**High-Dynamic-Range Solar Eclipse Image Processing** — version 0.34.0
 
 ![Total solar eclipse corona processed with EclipseForgeHDR](docs/images/EFHDRshowpiece.jpg)
 
 *Example result, stacked and rendered in EFHDR v0.28.0, including
-the Moon and prominence layers; noise reduction (NoiseXTerminator) afterwards
-in Photoshop.*
+the Moon and prominence layers; noise reduction afterwards in an image
+editor.*
 
 **Your bracketed totality frames in, a finished corona picture out:** the inner
 and the outer corona in one image, the Moon with its earthshine and the
 prominences sharp, without rings at the limb. Free, and it runs on your own
 computer — no account, no upload. The interface is a small web server on
-`127.0.0.1` that only your computer talks to; the site form can optionally use
-two open online services (OpenStreetMap tiles for the map, Open-Meteo for a
-height lookup).
+`127.0.0.1` that only your computer talks to; the site form and the Plan tab
+can optionally use open online services (OpenStreetMap tiles for the maps,
+Open-Meteo for a height lookup, open terrain tiles for the horizon). The cloud
+statistics come with the app and work offline.
 
 ## Download
 
@@ -22,9 +23,9 @@ From the [**Releases page**](https://github.com/naugustin77/EclipseForgeHDR/rele
 
 | | |
 |---|---|
-| **Mac** with Apple silicon (M1 and later) | `EclipseForgeHDR-0.33.0-macOS-arm64.dmg` |
-| **Mac** with an Intel processor | `EclipseForgeHDR-0.33.0-macOS-x86_64.dmg` |
-| **Windows** 10 and 11 | `EclipseForgeHDR-0.33.0-Windows-Setup.exe` |
+| **Mac** with Apple silicon (M1 and later) | `EclipseForgeHDR-0.34.0-macOS-arm64.dmg` |
+| **Mac** with an Intel processor | `EclipseForgeHDR-0.34.0-macOS-x86_64.dmg` |
+| **Windows** 10 and 11 | `EclipseForgeHDR-0.34.0-Windows-Setup.exe` |
 
 - **Mac:** open the .dmg and drag EclipseForgeHDR onto the Applications folder.
   The app is not signed by Apple, so macOS blocks the first start: open
@@ -39,10 +40,10 @@ From the [**Releases page**](https://github.com/naugustin77/EclipseForgeHDR/rele
 
 ## Documentation
 
-- **[Getting Started](docs/EclipseForgeHDR_Getting_Started.pdf)** (PDF, 9 pages):
+- **[Getting Started](docs/EclipseForgeHDR_Getting_Started.pdf)** (PDF, 14 pages):
   a first run with screenshots, from download to export, and what to do when
   the picture looks wrong.
-- **[Manual](docs/EclipseForgeHDR_Manual.pdf)** (PDF, 30 pages): every tab and
+- **[Manual](docs/EclipseForgeHDR_Manual.pdf)** (PDF, 43 pages): every tab and
   every setting, what it does and when to change it; preparing your data
   (folder layout, repeated brackets, flats, darks, FITS), the layers, the
   stars, troubleshooting and a glossary.
@@ -103,12 +104,75 @@ the detail views.
 
 ![Tab 4, Export](docs/images/EclipseForgeHDR_GUI_Tab4.jpg)
 
-**5 · Extras:** the Sky & Sun overlay, poster, corona in motion, film
-and corona sound.
+**5 · Extras:** the Sky & Sun overlay, poster, corona in motion, film,
+corona sound and the statistics sheet.
 
-![Tab 5, Extras](docs/images/EclipseForgeHDR_GUI_Tab5.jpg)
+![Tab 5, Extras](docs/images/EclipseForgeHDR_GUI_Tab5_Extras.jpg)
 
 </details>
+
+**6 · Statistics:** your eclipse to explore, made from your own frames: the Moon
+crossing the Sun, the sky at totality, the stars behind the Sun, the
+prominences along the Sun's edge, how your mount held the Sun, your place in
+the path, your Moon against the real Moon, the shape of the corona and how
+radial its structure runs. Every card says whether its figures are measured in
+your frames, computed for your site or published.
+
+![Tab 6, Statistics](docs/images/EclipseForgeHDR_GUI_Tab6_Statistics.jpg)
+
+**7 · Plan:** a coming eclipse, before the first frame and without a folder:
+the path of totality with the cloud of past years, a place with its times,
+sky, air and wind, the horizon round it, the eclipse on the clock with your
+bracket, a printable day plan, and camera and exposure with the frame drawn
+on the sky.
+
+| | |
+|:---:|:---:|
+| ![Tab 7, Plan: where](docs/images/EclipseForgeHDR_GUI_Tab7_Where.jpg) | ![Tab 7, Plan: camera and exposure](docs/images/EclipseForgeHDR_GUI_Tab7_Camera.jpg) |
+| **Where:** the path of totality for 2 August 2027, coloured by how often the sky was clear in past years | **Camera and exposure:** the bracket for this camera at this place, and how each shutter speed exposes the corona |
+
+## New in 0.34.0
+
+- **Statistics (tab 6, new):** your eclipse to explore, made from your own
+  run: the Moon crossing the Sun against time with one of your frames at
+  totality, the sky at totality with planets, stars and constellation lines,
+  the stars found behind the Sun, the prominences along the Sun's edge with
+  their heights, how steadily your mount held the Sun, your place in the path
+  with the Moon's shadow, your Moon against a map of the real Moon (is the
+  earthshine real?), the shape of the corona in the solar cycle, and how
+  radial its structure runs. Every card says whether it is measured, computed
+  or published. The same as a sheet for print and social media in Extras.
+- **Plan (tab 7, new):** a coming eclipse before the first frame, no folder
+  needed. The path on a map with the cloud of past years (2005–2025) and, from
+  the same records, temperature, humidity and wind (odds, not a forecast); a
+  place by click, coordinates or a map link, with its height; the contacts in
+  local time, the Sun's height, the Moon's shadow; the horizon round the place
+  from open terrain data. Camera and exposure: a bracket proposed for your
+  camera and lens at that place, your camera's auto bracketing, or your own,
+  each judged; the frame drawn on the sky with the stars and planets, level on
+  a tripod. The eclipse on the clock with every frame, the card space, a plan
+  sheet and a printable two-page **day plan** (PDF). A finished set's camera
+  and bracket can be taken into the plan.
+- **Comets and planets:** a comet found in your stack (you confirm it) is
+  named and marked, with the Kreutz sungrazers' path for those; planets in
+  the frame are named in the overlay and the sky map.
+- **Thin cloud during totality:** the run stacks only the steady part of
+  totality, in every exposure. A set that drifts takes every exposure's
+  reference frame from the same moment. A turn of the frame is measured and
+  corrected only where it is clearly there.
+- **Wrong exposure data are caught:** exposure times that do not fit the
+  frames' brightness stop the run, with a button that sets the tiers by
+  measured brightness and starts again.
+- **Result:** a histogram at the top of the panel; plain names for the detail
+  layers (Multi-scale detail, Outer streamers, Rays only, Streamer sharpening,
+  Prominence mask) with the methods in the tooltips; a new layer,
+  **Directional contrast** (off in every look); right-click the picture for
+  **Copy image** or **Save image…**.
+- **Easier first steps:** every step on the welcome page opens its tab, empty
+  tabs say what they need, and a folder of JPEG pictures says why it cannot be
+  merged.
+- **Re-stack once:** caches from 0.33.0 are not reused. Saved settings and
+  export sidecars of older versions load as before.
 
 ## New in 0.33.0
 
@@ -125,43 +189,6 @@ and corona sound.
   highlights.
 - **FITS with PEDESTAL** stack like the raws (press Clear cache once on such
   sets); Windows site times are no longer guessed.
-
-## New in 0.32.1
-
-- **The Mac app opens again.** macOS called the 0.32.0 Mac app "damaged":
-  the build changed the app after signing it. Nothing else changed; 0.32.0
-  results are reused without a re-stack.
-
-## New in 0.32.0
-
-- **Download and double-click:** a Mac app (Apple silicon and Intel) and a
-  Windows installer on the Releases page; no Python needed.
-- **The pre-check sets what your set needs:** the settings it finds for the
-  set are applied by itself and listed in tab 2 under *Settings for this
-  set*; all other stacking settings sit folded under **Expert settings**. A
-  setting you change by hand is never overruled.
-- **Tab 3, simple first:** the look and six main controls on top (Brightness,
-  Corona reach, Detail, Colour temperature, Earthshine, Prominences); every
-  other control under **Show all controls**.
-- **All looks:** every look rendered on your own picture side by side; click
-  one to use it. **A/B** compares two looks, **Undo / Redo** (also Ctrl+Z /
-  Ctrl+Shift+Z, ⌘ on a Mac) steps through your changes.
-- **Picture check:** the picture is checked for rings round the Moon as the
-  export will render it, in tab 3 and before export, with what to try when
-  there are some.
-- **Observing site at a glance:** a coloured status line (set, check, not
-  set) and a small map with the path of totality.
-- **Moon layer:** dark or bright patches along the inside of the limb now
-  fade softly into the disc.
-- **Large Moons and bursts:** one disc per exposure, a more robust disc finder,
-  links for a Moon that fills most of the frame, and frames re-checked against
-  the frames shot the same way before a pre-check proposes them off (frames it
-  once switched off are offered back).
-- **Corona in motion:** the speed is on the card (0.1–0.8 s per bracket).
-  The Limb panorama is no longer offered (the polar map shows the same
-  unrolled).
-- **Copy log / Save log** in the Run box.
-- **Re-stack once:** caches from 0.31.0 are not reused.
 
 Older releases: [CHANGELOG.md](CHANGELOG.md).
 
@@ -184,9 +211,10 @@ stars.
   transform from the sensor data, and does not read your develop settings.
 - **Not for partial phases.** It expects frames taken during totality; frames
   showing a bright crescent are detected and dropped.
-- **Not rotation-aware.** Cross-tier alignment solves translation only. On an
-  equatorial mount that is correct. On an untracked or alt-az set spanning a
-  long totality, residual field rotation remains.
+- **Rotation only where it is there.** On an equatorial mount the field does
+  not turn. On an alt-az mount over a long totality it does: the turn is
+  measured on the corona and corrected only where it is clearly there; a turn
+  that only one exposure shows is refused.
 - **Not a mosaic or multi-camera tool.** One camera, one focal length, one
   bracket per run.
 - **Not finished, and not licensed yet.** Source-available rather than open
@@ -211,8 +239,9 @@ stars.
 - Per-tier lunar masking, applied only when it measurably improves the limb
 - Automatic crop of the alignment border
 - Independent structure layers, each on its own slider and each viewable
-  alone: MGN, FNRGF, tangential filter, partial convolution, inner corona,
-  inner detail, filament detail, prominences
+  alone: multi-scale detail (MGN), outer streamers (FNRGF), rays only
+  (tangential filter), streamer sharpening (partial convolution), inner corona,
+  inner detail, filament detail, directional contrast, prominences
 - Look presets that set detail, colour and tone together: EFHDR as loaded,
   Bright desaturated streamers, Calm blue, Deep sunset, Clean Steel M4 / M5 / M6,
   Silver rays, Night navy, Midnight silver, Golden hour, Sunflower, each
@@ -225,8 +254,12 @@ stars.
 - Picture check for rings round the Moon, before export
 - All looks side by side on your picture, A/B compare, undo and redo
 - Polar map (angle × radius) as an export, also in layers and as tiles
-- Extras: Sky & Sun overlay, poster, corona in motion, film and
-  corona sound, in social-media sizes with safe zones
+- Extras: Sky & Sun overlay, poster, corona in motion, film, corona sound and
+  the statistics sheet, in social-media sizes with safe zones
+- Statistics tab: your eclipse to explore, every figure marked measured,
+  computed or published
+- Plan tab: path, cloud statistics of past years, times, horizon, bracket,
+  frame on the sky and a printable day plan for a coming eclipse
 - 1:1 crop of the export at any point of the preview
 - Moon layer (earthshine) from the longest exposures; prominence layer from
   the shortest
@@ -368,8 +401,8 @@ installed the ARM64 build of Python, which has no raw support and never will.
 The app says which one applies. FITS input needs neither and works either way.
 
 **Your camera is newer than the bundled raw decoder** — the install succeeds but
-decoding fails. The simple fix is to convert the raws to DNG first; Adobe's DNG
-Converter is free. On macOS you can instead build the current decoder:
+decoding fails. The simple fix is to convert the raws to DNG first with a free DNG
+converter. On macOS you can instead build the current decoder:
 
     brew install libraw --HEAD
     RAWPY_USE_SYSTEM_LIBRAW=1 pipx install --force .
@@ -419,62 +452,69 @@ under COPERNICUS by the European Union and ESA), served by the Open-Meteo
 elevation API; eclipse elements from NASA's eclipse web site; city lists from
 GeoNames. The typefaces Inter and Lora ship under the SIL Open Font License.
 
+**Data used by the Plan tab:** cloud, temperature, humidity and wind from the
+ERA5 reanalysis, 2005–2025 (Hersbach et al., *Q. J. R. Meteorol. Soc.* **146**,
+1999, 2020); contains modified Copernicus Climate Change Service information
+(ERA5, CC BY 4.0). Terrain: Terrain Tiles on AWS; SRTM and GMTED2010 courtesy of
+the U.S. Geological Survey, ETOPO1 of the U.S. National Oceanic and Atmospheric
+Administration, and national elevation models by region. Coastlines: Natural
+Earth (public domain). Camera bodies: the Camera Sensor Size Database (MIT
+licence, `cameras_LICENSE.txt`) and a list of current bodies checked against
+the makers' specifications. Corona brightness: the profile of *Astron. Nachr.*
+**263**, 121 (1937), as quoted in *J. Space Weather Space Clim.* **11**, 11
+(2021); exposures for beads, chromosphere, prominences and the diamond ring
+from NASA/TP-2004-212762, Table 23.
+
 ## Methods and references
 
 The enhancement layers implement published methods. Where this code deviates
 from a paper's constants, the deviation is marked in the source at the point it
 happens.
 
-- M. Druckmüller, "Phase correlation method for the alignment of total solar
-  eclipse images", *ApJ* **706**, 1605 (2009) — the alignment approach.
-- M. Druckmüller, "A noise adaptive fuzzy equalization method for processing
-  solar extreme ultraviolet images", *ApJS* **207**, 25 (2013) — NAFE.
-- M. Druckmüller and H. Druckmüllerová, "Adaptive fuzzy equalization with
-  variable neighbourhood", *IWCIA 2014*, LNCS 8466, 262 — the variable
-  neighbourhood in value space.
-- H. Druckmüllerová, H. Morgan and S. R. Habbal, "Enhancing coronal structures
-  with the Fourier normalizing-radial-graded filter", *ApJ* **737**, 88 (2011) —
-  FNRGF.
-- H. Morgan, S. R. Habbal and R. Woo, "The depiction of coronal structure in
-  white-light images", *Solar Physics* **236**, 263 (2006) — NRGF, the ancestor
-  of the above.
-- H. Morgan and M. Druckmüller, "Multi-scale Gaussian normalization for solar
-  image processing", *Solar Physics* **289**, 2945 (2014) — MGN.
-- S. R. Habbal, M. Druckmüller and H. Morgan, in *IWCIA 2014* — the published
-  NAFE working values (NAFE was part of the app up to 0.23.11).
-- P. E. Debevec and J. Malik, "Recovering high dynamic range radiance maps from
-  photographs", *SIGGRAPH* (1997) — the saturation-weighted HDR merge.
-- H. S. Malvar, L. He and R. Cutler, "High-quality linear interpolation for
-  demosaicing of Bayer-patterned color images", *ICASSP* (2004) — the demosaic.
-- H. Druckmüllerová, *Phase-correlation based image registration* (master's
-  thesis, 2010) — the semi-phase correlation used for alignment (Def. 3.25),
-  the tangential T_σ filter and LDIC.
-- M. A. Robertson, S. Borman and R. L. Stevenson, "Estimation-theoretic approach
-  to dynamic range enhancement using multiple exposures" (2003) — the
-  certainty-times-exposure-squared merge weight the code's exponent is compared
-  against.
-- E. Chang, S. Cheng and W. Ward, "Color filter array recovery using a
-  threshold-based variable number of gradients" (1999) — VNG, the optional
-  demosaic.
-- D. L. Donoho and I. M. Johnstone, on soft thresholding of wavelet coefficients
-  — the denoise.
-- M. Druckmüller, V. Rušin and M. Minarovjech (2006) — the tangential
-  (rotational) unsharp filter, whose method is traced to F. Espenak (2000).
-- Jonathan Hill, "Advanced Solar Eclipse Photography" — a conference talk, on
-  YouTube. The partial-convolution unsharp masks follow the approach described
-  there. Everything in this repository about that talk is a summary in our own
-  words; no part of it, its slides or its transcript is reproduced here, and
-  none should be added.
+- Druckmüller, *ApJ* **706**, 1605 (2009) — phase correlation; the alignment
+  approach.
+- Druckmüller, *ApJS* **207**, 25 (2013) — NAFE.
+- Druckmüller et al., *IWCIA 2014*, LNCS 8466, 262 — adaptive fuzzy
+  equalization with variable neighbourhood (the neighbourhood in value space).
+- Druckmüllerová et al., *ApJ* **737**, 88 (2011) — FNRGF.
+- Morgan et al., *Solar Physics* **236**, 263 (2006) — NRGF, the ancestor of
+  the above.
+- Morgan et al., *Solar Physics* **289**, 2945 (2014) — MGN.
+- Habbal et al., *IWCIA 2014* — the published NAFE working values (NAFE was
+  part of the app up to 0.23.11).
+- Debevec et al., *SIGGRAPH* (1997) — recovering high-dynamic-range radiance
+  maps; the saturation-weighted HDR merge.
+- Malvar et al., *ICASSP* (2004) — linear interpolation for demosaicing Bayer
+  images; the demosaic.
+- Druckmüllerová, master's thesis, Brno University of Technology (2010) — phase-
+  correlation image registration: the semi-phase correlation used for alignment
+  (Def. 3.25), the tangential T_σ filter and LDIC.
+- Robertson et al., *J. Electronic Imaging* **12**, 219 (2003) — estimation-
+  theoretic dynamic range enhancement; the certainty-times-exposure-squared
+  merge weight the code's exponent is compared against.
+- Chang et al., *Proc. SPIE* **3650**, 36 (1999) — threshold-based variable
+  number of gradients (VNG); the optional demosaic.
+- Donoho, *IEEE Trans. Inf. Theory* **41**, 613 (1995) — soft thresholding; the
+  optional Denoise and the partial-convolution layer's noise threshold.
+- Druckmüller et al., *Contrib. Astron. Obs. Skalnaté Pleso* **36**, 131
+  (2006) — the tangential (rotational) unsharp filter.
+- The partial-convolution unsharp masks follow an approach presented in a
+  conference talk on eclipse HDR processing. Everything in this repository
+  about it is a summary in our own words; no part of the talk, its slides or
+  its transcript is reproduced here, and none should be added.
 
 Data bundled with the package:
 
 - ESA, *The Hipparcos and Tycho Catalogues*, ESA SP-1200 (1997), CDS I/239;
-  D. Hoffleit and W. H. Warren Jr., *The Bright Star Catalogue*, 5th revised
-  ed. (1991), CDS V/50; SAO Staff, *Smithsonian Astrophysical Observatory Star
+  Hoffleit et al., *The Bright Star Catalogue*, 5th revised ed. (1991), CDS
+  V/50; SAO Staff, *Smithsonian Astrophysical Observatory Star
   Catalog* (1966), CDS I/131A — the star catalogue, from the CDS archive,
   Strasbourg.
-- F. Espenak, NASA GSFC, *Eclipse Predictions* — the Besselian elements of the
-  2026 and 2027 eclipses.
+- "Eclipse Predictions by Fred Espenak, NASA's GSFC" — the Besselian elements
+  of the 14 total and hybrid eclipses from 2017 to 2037.
+- The constellation lines, drawn for this app on the Bright Star Catalogue's
+  positions; the stars to magnitude 5.5 for the sky views from the Hipparcos
+  catalogue.
 - GeoNames (geonames.org), CC BY 4.0 — the places in the paths of totality.
 - NASA's Scientific Visualization Studio, *CGI Moon Kit* — the Lunar
   Reconnaissance Orbiter camera's colour map of the Moon, reduced to a 720 x

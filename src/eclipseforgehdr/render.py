@@ -19,23 +19,23 @@ NAFE_ENABLED = False
 DEFAULTS = {
     "fnMix": 0.17, "detailGain": 1.0, "baseLift": 0.255, "envGamma": 1.0,
     "logK": 0.0,
-    # The partial-convolution chain. hillMix 0 renders exactly as every build before 0.22.64;
-    # hill0..hill4 are the published 100:60:20:10 ratios at 2:4:8:16 px, extended one
-    # octave, and hillGain is the one master that scales the set.
-    # hillDenoise 3.0 (was 0): measured on the reference set at threshold 0 the
+    # The partial-convolution chain. pconvMix 0 renders exactly as every build before 0.22.64;
+    # pconv0..pconv4 are the published 100:60:20:10 ratios at 2:4:8:16 px, extended one
+    # octave, and pconvGain is the one master that scales the set.
+    # pconvDenoise 3.0 (was 0): measured on the reference set at threshold 0 the
     # masks beyond 2 R are pure photon noise, amplified into visible grain; at
     # 3 sigma they are zero there and the inner corona keeps its structure.
     # 0.23.7 defaults are what the reference set settled on, viewed as
     # the published recipe views its own (masks on mid grey, half size): raw base, no threshold,
     # the 2 px mask off -- on this set it carries noise only -- and the
     # ladder starting at 4 px.
-    "hillMix": 0.0, "hillGain": 0.025, "hillLogK": 3.0, "hillDenoise": 0.0,
-    # hillBase: how much of the log-mapped base the Partial-conv view shows
+    "pconvMix": 0.0, "pconvGain": 0.025, "pconvLogK": 3.0, "pconvDenoise": 0.0,
+    # pconvBase: how much of the log-mapped base the Partial-conv view shows
     # under the masks. 1 = the recipe's im_enhanced; 0 = the masks alone on mid
     # grey, which is its "E" panel, the layer the blend overlays, and the
     # honest way to judge them -- the default since 0.23.7.
-    "hillBase": 0.0,
-    "hill0": 0.0, "hill1": 1.0, "hill2": 0.6, "hill3": 0.2, "hill4": 0.1,
+    "pconvBase": 0.0,
+    "pconv0": 0.0, "pconv1": 1.0, "pconv2": 0.6, "pconv3": 0.2, "pconv4": 0.1,
     "radialFlatten": 0.5, "mgnContrast": 0.15, "fnCompress": 0.9,
     "structure": 0.0, "clarity": 0.39, "smoothing": 0.25, "pelGain": 0.15,
     "nafeMix": 0.0, "innerMix": 0.31, "innerDenoise": 0.4, "innerDim": 0.05, "promGain": 0.4,
@@ -86,6 +86,9 @@ DEFAULTS = {
     #                 does not go below 1 (the stars are part of the stack)
     #   starColour    the stars' measured colour, 0 = white, 1 = as measured
     "starStrength": 1.0, "starColour": 1.0,
+    # A CONFIRMED COMET (comets.py, lab 2026-11-27): 1 = as it is in the
+    # stack, above 1 its light above the surroundings is raised
+    "cometStrength": 1.0,
     # THE INNER DETAIL LAYER (detail.build_inner_detail): loops and fine
     # structure near the limb, rays damped; 1 = gain INNER_DETAIL_GAIN
     "innerDetail": 0.0,
@@ -99,6 +102,12 @@ DEFAULTS = {
     # ... faded out in the darker parts of the picture: 0 = everywhere, else the
     # display brightness above which it acts in full (smooth below, 0 at black)
     "bandFaint": 0.0,
+    # THE THREAD DETAIL LAYER (detail.build_thread_detail, 2026-11-25): the
+    # coherent part of the streamers' threads, found along lines in many
+    # directions and lifted where it stands above its own noise; the grain is
+    # left as it is. 1 = exp(THREAD_DETAIL_GAIN x layer) (variant D of the
+    # picture test); 0 = off (every look, until it is tested on more sets)
+    "threadDetail": 0.0,
     # where the inner-detail and filament layers start, in full-resolution px
     # outside the disc mask; they reach full strength at twice that (min 4 px)
     "detailStart": 8.0,
@@ -177,7 +186,7 @@ DEFAULTS = {
     # default (0.05, 2026-11-21); vignette and Moon sky tint off
     "coronaGlow": 0.05, "vignette": 0.0, "moonSky": 0.0,
     # block 3a: zoned partial-conv gains, tone curve, contained whites, disc edge
-    "hillZone": 0.0, "hillZoneR": 1.8,
+    "pconvZone": 0.0, "pconvZoneR": 1.8,
     "toneCurve": [[0.0, 0.0], [1.0, 1.0]], "containWhites": 1.0,
     "discSoft": 12.0,
     "ringBlend": 0.0, "ringScale": 1.0, "ringDX": 0.0, "ringDY": 0.0,
@@ -259,19 +268,19 @@ def defaults_for(mode):
 # measures per dataset, so the number means the same amount of the same thing
 # anywhere. Two are worth naming because they were NOT portable until recently:
 #
-#   hillGain    normalised since 0.22.84 against the 2 px mask's STRUCTURE rms
+#   pconvGain    normalised since 0.22.84 against the 2 px mask's STRUCTURE rms
 #               rather than its total rms. Before that the same value meant
 #               "this much noise" on a noisy set and "this much detail" on a
 #               clean one -- 0.63 against 1.00 between two of the test sets --
 #               so it did not transfer at all. A settings file written by an
-#               older build therefore carries a hillGain that means something
+#               older build therefore carries a pconvGain that means something
 #               else, which is why the file records the version that wrote it.
 #   coronaNeutral, bgNeutral
 #               these scale a correction that is re-measured on every dataset,
 #               so the SLIDER travels even though the correction it scales does
 #               not, which is exactly what portability means here.
 #
-# baseLift, logK, hillLogK and envGamma are the awkward ones. They are stretch
+# baseLift, logK, pconvLogK and envGamma are the awkward ones. They are stretch
 # parameters, and the coronal range runs 6.7 to 8.2 EV across the test sets, so
 # the same stretch lands differently. They travel -- a look is mostly stretch
 # and refusing to carry them would make the feature pointless -- but they are
@@ -292,7 +301,7 @@ def classify_settings(keys=None):
 
 # Orientation is the one property of the output that no measurement depends on.
 #
-# The limb fit is a circle, MGN, FNRGF, NAFE and Pellett are all radial or
+# The limb fit is a circle, MGN, FNRGF, NAFE and the tangential filter are all radial or
 # tangential about that circle, and the Bayer decode was settled at read time.
 # Turn the finished picture any way up and every number in the report is the
 # number it was. So this belongs at the very last step, applied to the array on
@@ -368,10 +377,10 @@ def _fill_disc(a, cy, cx, Rm):
     return out
 
 
-# Amplification slider reference: see Layers.hill_ref. The ratio, on the
+# Amplification slider reference: see Layers.pconv_ref. The ratio, on the
 # reference stack, between the 32 px mask's spread at Rmask-1.5 R and the old
 # normaliser (0.25 x the 2 px mask's spread over the frame).
-HILL_REF_C = 6.25
+PCONV_REF_C = 6.25
 
 
 class Layers:
@@ -379,6 +388,8 @@ class Layers:
 
     def __init__(self, wd, preview_decim=4):
         self.wd = wd
+        from .oldnames import migrate_workdir
+        migrate_workdir(wd)
         # How these products were built. Only the colour defaults read it, but
         # they have to: an import is already white-balanced (see IMPORT_DEFAULTS).
         self.mode = None
@@ -567,7 +578,7 @@ class Layers:
             pass
         self.glow_shape = glow_profile(self.glow_shape)
         gate = np.load(os.path.join(wd, "prom.npy"))
-        pelp = os.path.join(wd, "pellett.npy")
+        pelp = os.path.join(wd, "tangential.npy")
         pel = np.load(pelp) if os.path.exists(pelp) else np.full(lum.shape, 0.5, np.float32)
         from .pipeline import load_big
         hdr = load_big(os.path.join(wd, _plm.CORONA_RGB if _use_corona else "hdr_rgb.npy"))
@@ -739,23 +750,23 @@ class Layers:
         self.has_promdet = os.path.exists(_pdp)
         # PARTIAL-CONVOLUTION CHAIN: the log-mapped base and its set of unsharp masks. Both
         # optional -- a workdir stacked before 0.22.64 has neither, and the
-        # renderer falls back to the multiplicative path with hillMix ignored.
-        _hp, _hl = os.path.join(wd, "hill.npy"), os.path.join(wd, "hill_log.npy")
-        self.has_hill = os.path.exists(_hp) and os.path.exists(_hl)
-        self.hill_scales, self.hill_rms, self.hill_rms_struct = [], [], []
-        if self.has_hill:
+        # renderer falls back to the multiplicative path with pconvMix ignored.
+        _hp, _hl = os.path.join(wd, "pconv.npy"), os.path.join(wd, "pconv_log.npy")
+        self.has_pconv = os.path.exists(_hp) and os.path.exists(_hl)
+        self.pconv_scales, self.pconv_rms, self.pconv_rms_struct = [], [], []
+        if self.has_pconv:
             _hm = np.load(_hp, mmap_mode="r")
-            self.n_hill = int(_hm.shape[0])
+            self.n_pconv = int(_hm.shape[0])
             try:
                 _rep = json.load(open(os.path.join(wd, "report.json")))
-                _hs = (_rep.get("hill") or {})
-                self.hill_scales = [float(x) for x in _hs.get("scales", [])]
-                self.hill_rms = [float(x) for x in _hs.get("rms", [])]
-                self.hill_rms_struct = [float(x)
+                _hs = (_rep.get("pconv") or {})
+                self.pconv_scales = [float(x) for x in _hs.get("scales", [])]
+                self.pconv_rms = [float(x) for x in _hs.get("rms", [])]
+                self.pconv_rms_struct = [float(x)
                                         for x in _hs.get("rms_struct", [])]
             except Exception:
                 pass
-            if len(self.hill_rms) != self.n_hill:
+            if len(self.pconv_rms) != self.n_pconv:
                 # Measure it here rather than render with an unknown scale.
                 # ROBUSTLY: a plain std over the whole plane is dominated by the
                 # occulted disc, where the masks are the difference between a
@@ -763,30 +774,30 @@ class Layers:
                 # work with. On the reference fixture that read 3.4e-2 against a
                 # true 5.7e-3 -- a factor of six, straight into the slider scale.
                 #
-                # Excluding the disc, which is the SAME estimator build_hill
+                # Excluding the disc, which is the SAME estimator build_pconv
                 # records, so a slider means one thing whichever path measured
                 # it. A robust spread was tried instead and reads half the value
                 # on this data: the masks are peaky, most of the frame carries
                 # nothing, and MAD is not std on a distribution like that.
                 _keep = (r[::8, ::8] > self.Rmask)
-                self.hill_rms = []
-                for i in range(self.n_hill):
+                self.pconv_rms = []
+                for i in range(self.n_pconv):
                     _s = np.asarray(_hm[i, ::8, ::8], np.float32)[_keep]
                     _s = _s[np.isfinite(_s)]
-                    self.hill_rms.append(float(np.std(_s)) if _s.size else 1.0)
+                    self.pconv_rms.append(float(np.std(_s)) if _s.size else 1.0)
                 del _keep
-            if not self.hill_scales:
-                from .detail import HILL_SCALES as _HS
-                self.hill_scales = [float(x) for x in _HS[:self.n_hill]]
+            if not self.pconv_scales:
+                from .detail import PCONV_SCALES as _HS
+                self.pconv_scales = [float(x) for x in _HS[:self.n_pconv]]
             # the k the masks were BUILT at; the render can move away from it
-            self.hill_resp = []
+            self.pconv_resp = []
             try:
                 _hj = (json.load(open(os.path.join(
-                    wd, "report.json"))).get("hill") or {})
-                self.hill_logk = float(_hj.get("logK", 6.0))
-                self.hill_resp = [float(x) for x in _hj.get("resp", [])]
+                    wd, "report.json"))).get("pconv") or {})
+                self.pconv_logk = float(_hj.get("logK", 6.0))
+                self.pconv_resp = [float(x) for x in _hj.get("resp", [])]
             except Exception:
-                self.hill_logk = 6.0
+                self.pconv_logk = 6.0
             # THE AMPLIFICATION SLIDER'S REFERENCE (0.23.9): the spread of the
             # COARSEST mask just outside the limb, Rmask to 1.5 R. Measured on
             # the reference stack that shell of the 32 px mask is 99%
@@ -794,14 +805,14 @@ class Layers:
             # mask over the whole frame) was a fixed 25% of a spread made of
             # far-field noise -- the photon model reads 13-24% high at 1.5-4 R,
             # so total^2 - noise^2 went negative on every scale and every
-            # scale sat on the floor. HILL_REF_C = 6.25 is that stack's ratio
+            # scale sat on the floor. PCONV_REF_C = 6.25 is that stack's ratio
             # between the two, so any slider value gives the picture it gave
             # before on the reference set; other stacks now get the same
             # amount of STRUCTURE per slider unit, not the same amount of noise.
-            # Computed here from hill.npy, so no mask rebuild is needed.
-            self.hill_ref = 0.0
+            # Computed here from pconv.npy, so no mask rebuild is needed.
+            self.pconv_ref = 0.0
             try:
-                _top = self.n_hill - 1
+                _top = self.n_pconv - 1
                 _q = 4
                 _mt = np.asarray(_hm[_top, ::_q, ::_q], np.float32)
                 _ry = (np.arange(_mt.shape[0], dtype=np.float32) * _q - self.cy)[:, None]
@@ -809,15 +820,15 @@ class Layers:
                 _rq = np.sqrt(_ry * _ry + _rx * _rx)
                 _sh = (_rq > self.Rmask) & (_rq < 1.5 * float(self.R)) & (_mt != 0) & np.isfinite(_mt)
                 if _sh.sum() > 1000:
-                    self.hill_ref = float(np.std(_mt[_sh]))
+                    self.pconv_ref = float(np.std(_mt[_sh]))
                 del _mt, _ry, _rx, _rq, _sh
             except Exception:
-                self.hill_ref = 0.0
+                self.pconv_ref = 0.0
             # the per-pixel sigma of im_log; absent on masks built before
             # 0.22.74, in which case the noise threshold is simply unavailable
-            _hs = os.path.join(wd, "hill_sigma.npy")
-            self.has_hill_sigma = (os.path.exists(_hs)
-                                   and len(self.hill_resp) == self.n_hill)
+            _hs = os.path.join(wd, "pconv_sigma.npy")
+            self.has_pconv_sigma = (os.path.exists(_hs)
+                                   and len(self.pconv_resp) == self.n_pconv)
         self.full = {"bg": Bg, "rprof": rprof, "mgn": mg, "fnrgf": fnl,
                      "inner": inner, "inner0": inner0, "earth": earth,
                      "prom": gate, "pel": pel, "ratio": ratio,
@@ -828,12 +839,12 @@ class Layers:
             self.full["mgn_fine"] = mgf
         if self.has_promdet:
             self.full["promdet"] = np.load(_pdp, mmap_mode="r")
-        if self.has_hill:
-            self.full["hilllog"] = np.load(_hl, mmap_mode="r")
-            if self.has_hill_sigma:
-                self.full["hillsigma"] = np.load(_hs, mmap_mode="r")
-            for i in range(self.n_hill):
-                self.full[f"hill{i}"] = _hm[i]
+        if self.has_pconv:
+            self.full["pconvlog"] = np.load(_hl, mmap_mode="r")
+            if self.has_pconv_sigma:
+                self.full["pconvsigma"] = np.load(_hs, mmap_mode="r")
+            for i in range(self.n_pconv):
+                self.full[f"pconv{i}"] = _hm[i]
         q = preview_decim
         # THE PREVIEW IS AREA-AVERAGED, NOT SUBSAMPLED.
         #
@@ -922,6 +933,16 @@ class Layers:
                 self.has_band_fine = True
             except Exception as _e:
                 print(f"fine filament detail layer not loaded ({_e})")
+        self.has_thread_detail = False
+        _tdp = os.path.join(wd, "thread_detail.npy")
+        if os.path.exists(_tdp):
+            try:
+                self.full["tdet"] = np.load(_tdp, mmap_mode="r")
+                _hp, _wp = self.prev["bg"].shape
+                self.prev["tdet"] = _decim(self.full["tdet"], q)[:_hp, :_wp]
+                self.has_thread_detail = True
+            except Exception as _e:
+                print(f"thread detail layer not loaded ({_e})")
         self.has_stars, self.st_full, self.st_prev = False, [], []
         if _use_corona:
             try:
@@ -973,6 +994,7 @@ class Layers:
             except Exception as _e:
                 print(f"star layer not loaded ({_e})")
                 self.has_stars = False
+        self.reload_comets()
         # HOW MUCH OF EACH MASK THE PREVIEW'S AREA AVERAGE REMOVES.
         #
         # Averaging 4x4 is the honest way to shrink a picture, and for every
@@ -983,7 +1005,7 @@ class Layers:
         # The NOISE THRESHOLD is not linear, and that is where the preview and
         # the export came apart. It compares |M| against k*resp*sigma. A 2 px
         # unsharp mask is zero-mean over a 4 px box, so the average knocks its
-        # amplitude down to about a third -- while `hill_sigma` is a smooth
+        # amplitude down to about a third -- while `pconv_sigma` is a smooth
         # photon-noise map that the same average leaves untouched. Measured on
         # the smoke fixture, preview std / full-res std per scale:
         #
@@ -1004,34 +1026,47 @@ class Layers:
         #
         # Measured per work directory rather than assumed: the ratio depends on
         # the plate scale, which is why it is not a constant in the code.
-        self.hill_prev_att = []
-        if self.has_hill:
+        self.pconv_prev_att = []
+        if self.has_pconv:
             _rr = np.hypot(
                 np.arange(self.full["bg"].shape[0], dtype=np.float32)[:, None]
                 - self.cy,
                 np.arange(self.full["bg"].shape[1], dtype=np.float32)[None, :]
                 - self.cx)
             _mf = _rr[::8, ::8] > self.Rmask          # corona only; the disc is 0
-            _mp = _rr[::q, ::q][:self.prev["hill0"].shape[0],
-                                :self.prev["hill0"].shape[1]] > self.Rmask
+            _mp = _rr[::q, ::q][:self.prev["pconv0"].shape[0],
+                                :self.prev["pconv0"].shape[1]] > self.Rmask
             del _rr
-            for i in range(self.n_hill):
+            for i in range(self.n_pconv):
                 try:
                     _sf = float(np.std(np.asarray(
-                        self.full[f"hill{i}"][::8, ::8], np.float32)[_mf]))
+                        self.full[f"pconv{i}"][::8, ::8], np.float32)[_mf]))
                     _sp = float(np.std(np.asarray(
-                        self.prev[f"hill{i}"], np.float32)[_mp]))
+                        self.prev[f"pconv{i}"], np.float32)[_mp]))
                     _a = _sp / _sf if _sf > 1e-12 else 1.0
                 except Exception:
                     _a = 1.0
-                self.hill_prev_att.append(
+                self.pconv_prev_att.append(
                     float(_a) if np.isfinite(_a) and 0 < _a <= 1.0 else 1.0)
             del _mf, _mp
         _geom_for_fill["g"] = (self.cy, self.cx, self.Rmask)   # full-res variants
         self.flat_range = None
         self.flat_error = None
         self._load_flat(geo)
+        self._load_noise(wd)
         self.reload_contact()
+
+    def reload_comets(self):
+        """The confirmed comets of this folder (comets.py) on the export's and
+        the preview's grid; read again after an answer on the page."""
+        self.cm_full, self.cm_prev = [], []
+        try:
+            from . import comets as _cm
+            self.cm_full = _cm.patches(self.wd, 1)
+            self.cm_prev = _cm.patches(self.wd, self.prev_decim)
+        except Exception as _e:
+            print(f"comets not loaded ({_e})")
+        self.has_comet = bool(self.cm_full)
 
     def reload_earth(self):
         """Swap the Moon layer for the one the Force earthshine box now asks
@@ -1106,6 +1141,30 @@ class Layers:
     @property
     def has_flat(self):
         return "flat" in self.full
+
+    def _load_noise(self, wd):
+        """The Noise view (noisemap.py): the measured noise of this merge,
+        relative to the local brightness. Only when the run measured it."""
+        self.noise_info = None
+        try:
+            from . import noisemap as _nm
+            v = _nm.display(wd, 1)
+            if v is None or v.shape != self.full["bg"].shape:
+                return False
+            self.full["noise"] = v
+            self.prev["noise"] = v[::self.prev_decim, ::self.prev_decim]
+            try:
+                self.noise_info = json.load(open(os.path.join(wd, "noise_map.json")))
+            except Exception:
+                self.noise_info = None
+            return True
+        except Exception as e:
+            sys.stderr.write(f"noise view unavailable ({e})\n")
+            return False
+
+    @property
+    def has_noise(self):
+        return "noise" in self.full
 
     def reload_contact(self):
         p = os.path.join(self.wd, "contact_rgb.npy")
@@ -1530,18 +1589,20 @@ def look(rgb, P, r, R, eg, pin=None):
 
 # Zoned partial-conv gains: a radial emphasis per mask scale, fine scales inside the
 # zone radius, coarse ones outside, with a 0.4 R feather. zone 0 = as before.
-HILL_ZONE_SIGN = (1.0, 1.0, 0.0, -1.0, -1.0)      # 2, 4, 8, 16, 32 px
-HILL_ZONE_FEATHER_R = 0.4
+PCONV_ZONE_SIGN = (1.0, 1.0, 0.0, -1.0, -1.0)      # 2, 4, 8, 16, 32 px
+PCONV_ZONE_FEATHER_R = 0.4
 
 
-def hill_zone_t(r, R, zone_r):
-    t = np.clip((r - zone_r * R) / (HILL_ZONE_FEATHER_R * R) + 0.5, 0, 1)
+def pconv_zone_t(r, R, zone_r):
+    t = np.clip((r - zone_r * R) / (PCONV_ZONE_FEATHER_R * R) + 0.5, 0, 1)
     return (t * t * (3 - 2 * t)).astype(np.float32)        # 0 inside, 1 outside
 
 
 INNER_DETAIL_GAIN = 6.0      # innerDetail 1 = exp(6 x layer); 6-9 looked right (2026-10-10)
 INNER_DETAIL_SPAN = 0.05     # the page receives the layer over +-this, 16-bit
 BAND_DETAIL_SPAN = 0.2      # filament detail layer, same packing
+THREAD_DETAIL_GAIN = 2.2     # threadDetail 1 = exp(2.2 x layer): the strength of the 2026-11-25 picture test
+THREAD_DETAIL_SPAN = 0.1    # thread detail layer, same packing
 
 
 FINAL_RADII = (1.5, 3.0, 6.0, 12.0, 24.0)     # px at R = 620
@@ -1771,6 +1832,8 @@ def render(layers: Layers, params, preview=False, view="composite", keep=None, p
     export path puts the picture WITHOUT that layer (stars and ring applied)
     into keep["corona"], so the corona file beside the prominence layer costs
     no second render (audit 2026-10-10: it rendered the whole picture twice)."""
+    from .oldnames import migrate_keys
+    params = migrate_keys(params or {})
     _corona = None
     P = colour_mode(dict(defaults_for(getattr(layers, "mode", None))), params)
     if getattr(layers, "has_promlayer", False):
@@ -1794,6 +1857,11 @@ def render(layers: Layers, params, preview=False, view="composite", keep=None, p
         return np.repeat(src["pel"][:, :, None], 3, axis=2)
     if view == "nafe":
         return np.repeat(np.clip(src.get("nafe", np.full_like(mg, 0.5)), 0, 1)[:, :, None], 3, axis=2)
+    if view == "noise":
+        f = src.get("noise")
+        if f is None:
+            return np.full((H, W, 3), 0.5, np.float32)
+        return np.repeat(np.clip(f, 0, 1)[:, :, None], 3, axis=2)
     if view == "flat":
         f = src.get("flat")
         if f is None:
@@ -1805,7 +1873,7 @@ def render(layers: Layers, params, preview=False, view="composite", keep=None, p
     r = np.sqrt(yy * yy + xx * xx)
     Re = layers.mask_radius_map((H, W), decim) + P["discTrim"] / decim
     # the edge ramp ends 2 px outside the mask radius; its width is a slider
-    _dsw = max(float(P.get("discSoft", 12.0)), 1.0) / decim
+    _dsw = max(float(P.get("discSoft", 12.0)) * disc_soft_scale(layers.geometry(decim)[2] * decim), 1.0) / decim
     edge = np.clip((r - (Re + 2.0 / decim - _dsw)) / _dsw, 0, 1)
     def _ss(x):
         x = np.clip(x, 0, 1)
@@ -1911,15 +1979,15 @@ def render(layers: Layers, params, preview=False, view="composite", keep=None, p
     # one number for the whole set, so the ratios between scales are exactly as
     # published -- which is what makes a slider mean the same thing on a
     # different camera.
-    _hmix = float(P.get("hillMix", 0.0))
+    _hmix = float(P.get("pconvMix", 0.0))
     _hview = (view == "partialconv")
     # Where the log-mapped base sits in the Partial-conv view, leaving the rest
     # of the range for the masks. The recipe's own base runs 0.13 to 0.75. See the
     # note where it is applied.
-    _HILL_HEADROOM = 0.75
-    if _hview and not (getattr(layers, "has_hill", False) and "hilllog" in src):
+    _PCONV_HEADROOM = 0.75
+    if _hview and not (getattr(layers, "has_pconv", False) and "pconvlog" in src):
         return np.full((H, W, 3), 0.5, np.float32)
-    if (_hmix > 0 or _hview) and getattr(layers, "has_hill", False) and "hilllog" in src:
+    if (_hmix > 0 or _hview) and getattr(layers, "has_pconv", False) and "pconvlog" in src:
         # THE BASE STRETCH IS LIVE, not the one the masks were built at.
         #
         # The recipe's k = 1e6 is calibrated for a normalisation whose outer corona
@@ -1941,9 +2009,9 @@ def render(layers: Layers, params, preview=False, view="composite", keep=None, p
         # by ln(1+Kb)/ln(1+Kr) therefore moves the masks to the new base
         # exactly in the regime that carries the corona, and leaves them
         # bounded in the far field, where they were built bounded.
-        _kb = float(getattr(layers, "hill_logk", 6.0))
-        _kr = float(P.get("hillLogK", _kb))
-        _base = np.asarray(src["hilllog"], np.float32)
+        _kb = float(getattr(layers, "pconv_logk", 6.0))
+        _kr = float(P.get("pconvLogK", _kb))
+        _base = np.asarray(src["pconvlog"], np.float32)
         _mscale = 1.0
         if abs(_kr - _kb) > 1e-6:
             _Kb, _Kr = 10.0 ** _kb, 10.0 ** _kr
@@ -1959,31 +2027,31 @@ def render(layers: Layers, params, preview=False, view="composite", keep=None, p
         # the composite into clipping -- which looks like a blown-out inner
         # corona, not like too much amplification.
         _HD = (1.0, 0.6, 0.2, 0.1, 0.05)
-        _hg = [float(P.get("hill%d" % i, d)) for i, d in enumerate(_HD)]
-        _n = min(layers.n_hill, len(_hg))
+        _hg = [float(P.get("pconv%d" % i, d)) for i, d in enumerate(_HD)]
+        _n = min(layers.n_pconv, len(_hg))
         _sum = sum(_hg[:_n])
         _norm = (sum(_HD[:_n]) / _sum) if _sum > 1e-6 else 0.0
         _hg = [g * _norm for g in _hg]
         # NORMALISE THE GAIN TO THE MASK'S STRUCTURE, NOT ITS TOTAL SPREAD.
         #
-        # `hill_rms[0]` is the 2 px mask's spread over the whole corona, and on
+        # `pconv_rms[0]` is the 2 px mask's spread over the whole corona, and on
         # a noisy bracket most of that is photon noise, so the slider was
         # effectively calibrated in units of noise: the same setting gave a
         # quiet picture on a clean set and a grainy one on a noisy set, and
         # turning it down to kill the grain took the structure with it at the
-        # same rate. build_hill now separates the two (total^2 = structure^2 +
+        # same rate. build_pconv now separates the two (total^2 = structure^2 +
         # resp^2 * sigma^2) and this uses the structure part, so the slider
         # holds the amount of real detail steady and lets the grain fall where
         # the data puts it. Workdirs built before 0.22.84 carry no such figure
         # and fall back to the old normalisation, unchanged.
-        _rl = (layers.hill_rms_struct
-               if len(getattr(layers, "hill_rms_struct", [])) == layers.n_hill
-               else layers.hill_rms)
+        _rl = (layers.pconv_rms_struct
+               if len(getattr(layers, "pconv_rms_struct", [])) == layers.n_pconv
+               else layers.pconv_rms)
         _r0 = float(_rl[0]) if _rl else 1.0
-        if (os.environ.get("ECLIPSEFORGE_HILL_OLDNORM") != "1"
-                and getattr(layers, "hill_ref", 0.0) > 0.0):
-            _r0 = layers.hill_ref / HILL_REF_C
-        _k = float(P.get("hillGain", 0.06)) * _mscale / max(_r0, 1e-9)
+        if (os.environ.get("ECLIPSEFORGE_PCONV_OLDNORM") != "1"
+                and getattr(layers, "pconv_ref", 0.0) > 0.0):
+            _r0 = layers.pconv_ref / PCONV_REF_C
+        _k = float(P.get("pconvGain", 0.06)) * _mscale / max(_r0, 1e-9)
         # SOFT THRESHOLD AGAINST THE PIXEL'S OWN EXPECTED NOISE.
         #
         # An unsharp mask of a signal-free region is not flat: f - blur(f) gives
@@ -1995,34 +2063,34 @@ def render(layers: Layers, params, preview=False, view="composite", keep=None, p
         # embossed "3D pattern" in the background, and it is what the method
         # does wherever there is nothing but noise to work on.
         #
-        # So Donoho's soft threshold, at k times the sigma this pixel is
+        # So a soft threshold (Donoho 1995, IEEE Trans. Inf. Theory 41, 613), at k times the sigma this pixel is
         # expected to carry: below it the coefficient is consistent with noise
         # and goes to zero, above it the coefficient keeps its own amplitude
         # minus the threshold. The recipe's linearity survives where there is signal,
         # which is the only place it means anything.
         #
         # AT 0 THIS IS EXACTLY THE OLD BEHAVIOUR, coefficient for coefficient.
-        _hth = float(P.get("hillDenoise", 0.0))
-        _sig = (np.asarray(src["hillsigma"], np.float32)
-                if (_hth > 0 and "hillsigma" in src) else None)
+        _hth = float(P.get("pconvDenoise", 0.0))
+        _sig = (np.asarray(src["pconvsigma"], np.float32)
+                if (_hth > 0 and "pconvsigma" in src) else None)
         # ... and, in the preview, scaled by what the area average took out of
         # each mask, so the same FRACTION of coefficients falls here as in the
-        # export. See the note beside hill_prev_att.
-        _att = (layers.hill_prev_att if (preview and
-                len(getattr(layers, "hill_prev_att", [])) == layers.n_hill)
+        # export. See the note beside pconv_prev_att.
+        _att = (layers.pconv_prev_att if (preview and
+                len(getattr(layers, "pconv_prev_att", [])) == layers.n_pconv)
                 else None)
         _E = np.zeros_like(Y)
-        _zs = float(P.get("hillZone", 0.0))
-        _zt = hill_zone_t(r, R, float(P.get("hillZoneR", 1.8))) if _zs > 1e-6 else None
+        _zs = float(P.get("pconvZone", 0.0))
+        _zt = pconv_zone_t(r, R, float(P.get("pconvZoneR", 1.8))) if _zs > 1e-6 else None
         for i in range(_n):
             if not _hg[i]:
                 continue
-            _mi = np.asarray(src["hill%d" % i], np.float32)
-            if _zt is not None and i < len(HILL_ZONE_SIGN) and HILL_ZONE_SIGN[i]:
+            _mi = np.asarray(src["pconv%d" % i], np.float32)
+            if _zt is not None and i < len(PCONV_ZONE_SIGN) and PCONV_ZONE_SIGN[i]:
                 # fine masks weigh 1+zone inside and 1-zone outside, coarse the reverse
-                _mi = _mi * (1.0 + np.float32(_zs * HILL_ZONE_SIGN[i]) * (1.0 - 2.0 * _zt))
-            if _sig is not None and i < len(layers.hill_resp):
-                _t = np.float32(_hth * layers.hill_resp[i]
+                _mi = _mi * (1.0 + np.float32(_zs * PCONV_ZONE_SIGN[i]) * (1.0 - 2.0 * _zt))
+            if _sig is not None and i < len(layers.pconv_resp):
+                _t = np.float32(_hth * layers.pconv_resp[i]
                                 * (_att[i] if _att else 1.0)) * _sig
                 _mi = np.sign(_mi) * np.maximum(np.abs(_mi) - _t, 0.0)
                 del _t
@@ -2036,7 +2104,7 @@ def render(layers: Layers, params, preview=False, view="composite", keep=None, p
         # THE PARTIAL-CONVOLUTION RESULT ON ITS OWN, as a monochrome view -- the
         # recipe's im_enhanced and nothing else: no envelope, no radial flatten, no
         # prominence term, no disc fill, and NO level match (there is nothing
-        # to match it to here). It moves with hillLogK, hillGain, hillDenoise
+        # to match it to here). It moves with pconvLogK, pconvGain, pconvDenoise
         # and the five scale sliders, so it can be tuned in the preview and
         # then written out through the normal grayscale export path as a
         # 16-bit TIFF, the same way MGN/FNRGF/NAFE already are.
@@ -2061,23 +2129,23 @@ def render(layers: Layers, params, preview=False, view="composite", keep=None, p
             # multiplicative render's own annulus mean, which already sets its
             # exposure).
             # BASE WEIGHT (0.23.7). Yh = base + k*E. The view shows
-            #     hillBase * 0.75 * base + (1 - hillBase) * 0.5 + 0.75 * k * E
+            #     pconvBase * 0.75 * base + (1 - pconvBase) * 0.5 + 0.75 * k * E
             # so at 0 the masks sit on mid grey with the same amplitude they
             # have at 1: the slider moves the base under them and nothing else.
-            _hb = float(np.clip(P.get("hillBase", 1.0), 0.0, 1.0))
-            _Y = np.float32(_HILL_HEADROOM) * Yh
+            _hb = float(np.clip(P.get("pconvBase", 1.0), 0.0, 1.0))
+            _Y = np.float32(_PCONV_HEADROOM) * Yh
             del Yh
             if _hb < 1.0:
                 _Y += np.float32((1.0 - _hb)) * (np.float32(0.5)
-                                                - np.float32(_HILL_HEADROOM) * _base_keep)
+                                                - np.float32(_PCONV_HEADROOM) * _base_keep)
             # THE DISC IS PAINTED OUT TO THE MASKS' OWN EDGE (0.23.7). The
-            # masks are zero inside Rmask + HILL_LIMB_PAD by construction, so
+            # masks are zero inside Rmask + PCONV_LIMB_PAD by construction, so
             # that band showed the bare log base at its brightest -- a bright
             # rim with nothing on it. The recipe's disc runs flat to the corona
             # edge; so does this one now, at the base's own value at the
             # Moon's centre (the composite is untouched -- its edge blend
             # covers the same band).
-            from .detail import HILL_LIMB_PAD as _HLP
+            from .detail import PCONV_LIMB_PAD as _HLP
             _pad = (Re - P["discTrim"] / decim) + (_HLP + 1.0) / decim
             _cv = float(_Y[int(round(cy)), int(round(cx))]) if (
                 0 <= int(round(cy)) < H and 0 <= int(round(cx)) < W) else 0.5
@@ -2101,7 +2169,7 @@ def render(layers: Layers, params, preview=False, view="composite", keep=None, p
         # layer is EXACTLY what the Partial-conv view draws at Base weight
         # 0: 0.5 + 0.75 k E. So the view shows the layer, and the slider is
         # its opacity.
-        _d = np.clip(np.float32(_hmix * _HILL_HEADROOM) * _E, -0.5, 0.5)
+        _d = np.clip(np.float32(_hmix * _PCONV_HEADROOM) * _E, -0.5, 0.5)
         if _lsW is not None:
             _d *= _lsW
         # THE 0.24 PROMINENCE LAYER: under the layer the corona's partial-conv detail is
@@ -2258,8 +2326,9 @@ def render(layers: Layers, params, preview=False, view="composite", keep=None, p
     # too far and a smooth pale strip runs round the Moon. smoothstep from
     # `detailStart` px outside the (untrimmed) disc mask to twice that.
     _gdi = float(P.get("innerDetail", 0.0) or 0.0); _gbd = float(P.get("bandDetail", 0.0) or 0.0)
+    _gtd = float(P.get("threadDetail", 0.0) or 0.0)
     _dfade = None
-    if (_gdi > 0 or _gbd > 0) and view == "composite":
+    if (_gdi > 0 or _gbd > 0 or _gtd > 0) and view == "composite":
         _ds = max(float(P.get("detailStart", 8.0) or 0.0), 0.0)
         _dm = (r - (Re - np.float32(P["discTrim"] / decim))) * np.float32(decim)
         _t = np.clip((_dm - np.float32(_ds)) / np.float32(max(_ds, 4.0)), 0, 1)
@@ -2292,6 +2361,13 @@ def render(layers: Layers, params, preview=False, view="composite", keep=None, p
             _y = np.clip(_y, 0, 1)
             _f = _f * (_y * _y * (3 - 2 * _y))
         rgb = np.clip(rgb * np.exp(np.float32(_gb) * _f)[:, :, None], 0, 1).astype(np.float32)
+        del _f
+    # THE THREAD DETAIL LAYER, the same way (colour kept)
+    if _gtd > 0 and view == "composite" and "tdet" in src:
+        _f = np.asarray(src["tdet"], np.float32)[:rgb.shape[0], :rgb.shape[1]]
+        if _dfade is not None:
+            _f = _f * _dfade
+        rgb = np.clip(rgb * np.exp(np.float32(THREAD_DETAIL_GAIN * _gtd) * _f)[:, :, None], 0, 1).astype(np.float32)
         del _f
     # STRUCTURE, then FINAL SHARPENING, on the finished picture, before the ring overlay.
     if view in ("composite", "moon") and float(P.get("structure", 0.0)) > 1e-6:
@@ -2333,6 +2409,13 @@ def render(layers: Layers, params, preview=False, view="composite", keep=None, p
                 _corona = rgb.copy()          # the picture without the layer
             _pov(_sub, layers.pl_full, P, R)
             rgb[_y0:_y1, _x0:_x1] = _sub
+    # A CONFIRMED COMET is part of the picture; its strength control raises
+    # it there, before the stars are laid on (comets.overlay)
+    if view == "composite" and getattr(layers, "has_comet", False):
+        from .comets import overlay as _cov
+        _cov(rgb, layers.cm_prev if preview else layers.cm_full, P)
+        if _corona is not None:
+            _cov(_corona, layers.cm_full, P)
     # THE STAR LAYER, over the finished picture too (stars.overlay)
     if view == "composite" and getattr(layers, "has_stars", False):
         from .stars import overlay as _sov
@@ -2760,6 +2843,25 @@ def crop_layers(L, y0, y1, x0, x1):
     return C
 
 
+# THE DISC'S SOFT EDGE ON A SMALL MOON (2026-11-28). The edge softness is a
+# width in pixels (default 12). On a Moon of 133 px radius that is 9 % of the
+# radius: the corona's fade-in then reaches so far into the disc that it
+# crosses the Moon glow, and a second edge shows inside the limb -- the
+# brightness rose to 0.224 at 125 px, fell to 0.217 and rose again to the
+# limb at 135 px. With 8 px or less it rises all the way and one edge is
+# left. From a Moon radius of DISC_SOFT_FULL_R px up the width is as set;
+# below, it shrinks with the radius (133 px: 6.7 px). The page's
+# discSoftScale is the same.
+DISC_SOFT_FULL_R = 240.0
+
+
+def disc_soft_scale(r_full):
+    try:
+        return float(min(1.0, max(float(r_full), 1.0) / DISC_SOFT_FULL_R))
+    except Exception:
+        return 1.0
+
+
 def moon_alpha(layers, P, decim, shape):
     """1 on the Moon's disc, 0 outside, the disc's soft edge between -- the
     same ramp the render uses to put the disc in (1 - edge)."""
@@ -2769,7 +2871,7 @@ def moon_alpha(layers, P, decim, shape):
     xx = np.arange(W, dtype=np.float32)[None, :] - cx
     r = np.sqrt(yy * yy + xx * xx)
     Re = layers.mask_radius_map((H, W), decim) + float(P.get("discTrim", 0.0)) / decim
-    _dsw = max(float(P.get("discSoft", 12.0)), 1.0) / decim
+    _dsw = max(float(P.get("discSoft", 12.0)) * disc_soft_scale(R * decim), 1.0) / decim
     return (1.0 - np.clip((r - (Re + 2.0 / decim - _dsw)) / _dsw, 0, 1)).astype(np.float32)
 
 

@@ -15,7 +15,7 @@ from one of those runs, not from a synthetic.
 
 **Per-channel linear fit, now the default.** Each pair of neighbouring
 exposures is fitted with a slope and an offset, separately in R, G and B, after
-the LinearFit as used in a published HDR eclipse workflow. This replaces
+the linear fit as used in a published HDR eclipse workflow. This replaces
 one luminance scale factor per exposure. It is a dropdown in the toolbar —
 "Per-channel (linear fit)" or "Single scale factor" — because both are worth
 having and because a setting nobody can see is a setting nobody can check.

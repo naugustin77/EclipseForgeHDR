@@ -220,11 +220,29 @@ def build(folder, wd, progress=None, frames=None):
     # ---- the frames: the long end of the bracket, where the disc has signal
     if frames is None:
         frames = []
+        # THE STEADY PART OF TOTALITY HOLDS HERE TOO (2026-11-27). When the run
+        # stacked only the stretch with a steady sky (pipeline, steady_sky),
+        # this layer still took every long frame of the folder -- on a
+        # wide-field set with thin cloud over the first half, 151 frames
+        # where the stack used 74, and its two halves (one cloudy, one clear)
+        # then disagreed. The frames the run left out are left out here.
+        _skip = set()
+        try:
+            _skip = set((json.load(open(os.path.join(wd, "report.json"))).get("steady_sky") or {})
+                        .get("left_out") or [])
+        except Exception:
+            _skip = set()
+        _n_skip = 0
         for p in list_raws(folder):
+            if os.path.basename(p) in _skip:
+                _n_skip += 1
+                continue
             try:
                 frames.append((p, float(read_exif(p)[0])))
             except Exception:
                 continue
+        if _n_skip:
+            _log(progress, f"Moon layer: {_n_skip} frame(s) outside the steady part of totality left out, as in the stack")
     if not frames:
         return None
     tmax = max(t for _, t in frames)

@@ -31,6 +31,15 @@ RULES = [
      "them, but it can also darken the corona just outside the limb and leave a magenta ring round the "
      "disc. Compare the two results and keep the better one. If no rings show, change nothing.",
      {"id": "feather", "value": "plain", "label": "Try Blended edge (new stack)"}),
+    (r"only the steady part is stacked",
+     "Only the steady part of totality was stacked",
+     "The frames' brightness changed during the shoot (passing cloud, haze). Mixing such frames makes "
+     "the exposures disagree and can print rings, so every exposure was stacked from the steadiest "
+     "stretch only. To keep a frame from outside it, force it in 1 Images (Frames)."),
+    (r"match poorly on the corona",
+     "Exposures may not lie on each other",
+     "Two exposures could not be laid on each other well on the corona. Look for doubled structure "
+     "or outlines round the Moon; frames from a steadier part of the shoot usually fix it."),
     (r"limb fit rms .* limb smeared",
      "Soft Moon edge",
      "The Moon's edge came out smeared: the frames were not placed exactly on each other. Expect a "
@@ -89,8 +98,8 @@ RULES = [
      "The prominence layer could not be built: the prominences stay in the corona and their own "
      "controls do nothing."),
     (r"partial convolution: masks not built",
-     "Partial convolution missing",
-     "The partial-convolution layer could not be built; its controls do nothing in this run."),
+     "Streamer sharpening missing",
+     "The streamer-sharpening layer could not be built; its controls do nothing in this run."),
     (r"Moon layer not built",
      "Earthshine layer missing",
      "The Moon layer could not be built: the Moon stays smooth and the Earthshine control does "

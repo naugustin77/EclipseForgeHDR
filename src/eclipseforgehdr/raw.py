@@ -408,7 +408,7 @@ class RawFile:
         # contour-shaped error at each tier's true clip radius, and it is what
         # printed the rings: 230% tier-to-tier disagreement at the limb, a 74 px
         # disagreement rim, and concentric arcs sitting within 0.6 px of a clip
-        # contour. Adobe writes the true value into a DNG (white_level 15092
+        # contour. A DNG converter writes the true value into a DNG (white_level 15092
         # there), which is why the same code gave a clean run on DNGs of the
         # same nine frames -- the test, 0.22.33, that found it.
         #

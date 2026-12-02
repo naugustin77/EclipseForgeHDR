@@ -74,6 +74,8 @@ LINE_TOL_R = 0.25                         # Sun to the ecliptic line through the
 # the unmodelled distortion: one test set's 3-star solution puts it 0.062 R off, its
 # true pair 0.067 R; the chance pairs in the same search 0.15-0.16 R.
 SUN_OFFSET_MAX_R = 0.10
+ZP_SPREAD_FLUX = 0.6                      # mag: the same by measured flux, where z disagrees
+NEAR_Z = 4.5                              # sigma: a missing star's signal within the fit tolerance of its place
 ZP_SPREAD = 0.8                           # mag: photometric consistency of a solution
 # Total (and hybrid) solar eclipses, from NASA's eclipse catalogue (F. Espenak).
 # Tried when the frames' own date gives no solution -- a camera whose clock
@@ -169,6 +171,41 @@ def load_catalogue():
         return None
     z = np.load(CAT_FILE)
     return {k: z[k] for k in z.files}
+
+
+def _zp_spread(zp):
+    """How far a solution's stars disagree in brightness (mag + 2.5 log z, or
+    the same by flux), sorted values in. Up to three stars: the whole range;
+    four to seven: the range without the highest and the lowest.
+
+    MANY STARS: THE MIDDLE TWO THIRDS (2026-11-27). The range without one
+    star at each end does not scale with the number of stars. On a 120 mm
+    wide-field stack (untracked, no flats, light cloud at the start) the true
+    solution matched 67 catalogue stars with 1-5 px residuals; its middle
+    two thirds agree to 0.56 mag (by flux 0.49), but a star 2.9 R from the
+    Sun in the corona's noise, a close double and the dark corners of an
+    unflattened frame put the range without its ends at 1.6 mag, and the
+    solution was refused: no star was marked. From eight stars on the spread
+    is the 16-84 % range; a chance alignment of eight stars does not happen,
+    and the missing-star test still applies."""
+    n = len(zp)
+    if n <= 3:
+        return zp[-1] - zp[0]
+    if n < 8:
+        return zp[-2] - zp[1]
+    return float(np.percentile(zp, 84) - np.percentile(zp, 16))
+
+
+def _miss_allowed(nmatch):
+    """Catalogue stars a solution may leave without signal and still stand.
+
+    NONE, UNTIL THE STARS ARE MANY (2026-11-27). The missing-star test tells
+    a chance alignment of three to six stars from the sky. On the 120 mm
+    wide-field stack, 72 matched stars (residuals 1-5 px) were refused for one
+    mag-7.8 star in a dark corner of the unflattened frame, its signal 2.6
+    sigma on the spot and 3.9 within the fit's tolerance (3 and 4.5 needed).
+    From eight matched stars on, one in twenty may be missing."""
+    return int(0.05 * nmatch) if nmatch >= 8 else 0
 
 
 def _match(dets, geo, timestamp, shape, zfun=None, progress=None, site=None, deep=False):
@@ -284,11 +321,27 @@ def _match(dets, geo, timestamp, shape, zfun=None, progress=None, site=None, dee
         ins = (px > m) & (px < W - m) & (py > m) & (py < H - m) & (np.abs(P) > 1.6 * R)
         n = 0
         mc = set(pairs.values())
-        for kk, y_, x_ in zip(k[ins], py[ins], px[ins]):
+        Pin = P[ins]
+        for q_, (kk, y_, x_) in enumerate(zip(k[ins], py[ins], px[ins])):
             if kk in mc:
                 continue
             if zfun is not None and zfun(y_, x_) >= 3.0:
                 continue
+            # PRESENT WITHIN THE FIT'S OWN TOLERANCE (2026-11-23). The fit
+            # accepts a star 8-18 px from its predicted place (tol_fit), but
+            # this test looked for the missing star's signal within 3 px
+            # only: on one test stack a mag-7.0 star at 10.5 sigma, 10 px from
+            # its place, counted as missing and a four-star solution with
+            # residuals of 2-6 px was thrown out. A clear signal (NEAR_Z
+            # sigma, where 3 is enough on the spot) anywhere the fit itself
+            # would accept the star counts as the star.
+            if zfun is not None:
+                _t = (8.0 + 0.008 * abs(Pin[q_])) if have_place else (10.0 + 0.02 * abs(Pin[q_]))
+                try:
+                    if zfun(y_, x_, px=_t) >= NEAR_Z:
+                        continue
+                except TypeError:
+                    pass
             n += 1
         return n
 
@@ -371,9 +424,21 @@ def _match(dets, geo, timestamp, shape, zfun=None, progress=None, site=None, dee
         # (two test sets); the chance three-star alignments found when
         # the clock is given a wrong eclipse date spread 0.95-1.3.
         zp = sorted(mag[c] + 2.5 * np.log10(max(dets[i]["z"], 1e-3)) for i, c in pr.items())
-        spread = (zp[-1] - zp[0]) if len(zp) <= 3 else (zp[-2] - zp[1])
+        spread = _zp_spread(zp)
         if spread > ZP_SPREAD:
-            continue
+            # BY FLUX WHERE z DISAGREES (2026-11-23). z is the star's signal
+            # over the LOCAL noise, and close to the Sun the corona's own
+            # noise is higher: on one test stack two stars at 2.8-2.9 R sat
+            # 0.8 mag under four in the open sky by z (spread 0.85, a true
+            # six-star solution refused), and within 0.36 of them by their
+            # measured flux. A solution whose stars agree in flux, to a
+            # tighter limit, passes.
+            _fl = [dets[i].get("flux") for i in pr]
+            if not all(v is not None and v > 0 for v in _fl):
+                continue
+            zf = sorted(mag[c] + 2.5 * np.log10(dets[i]["flux"]) for i, c in pr.items())
+            if _zp_spread(zf) > ZP_SPREAD_FLUX:
+                continue
         # a mirrored picture (a star diagonal) is the exception: it needs four
         if mir and len(pr) < 4:
             continue
@@ -411,7 +476,7 @@ def _match(dets, geo, timestamp, shape, zfun=None, progress=None, site=None, dee
     sc, nmatch, miss, a, b, mir, pr = best
     rivals = [t for t in scored[1:] if abs(np.angle(t[3] / a)) > np.radians(2.0) or t[5] != mir]
     _amb = 0.5 if nmatch > 2 else 0.12          # two-star scores are continuous
-    if miss > 0 or (rivals and rivals[0][0] >= sc - _amb):
+    if miss > _miss_allowed(nmatch) or (rivals and rivals[0][0] >= sc - _amb):
         return {"ambiguous": True, "matches": nmatch, "missed_bright": miss,
                 "rival_matches": rivals[0][1] if rivals else 0}
     rot = np.angle(a)

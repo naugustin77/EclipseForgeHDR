@@ -4,7 +4,7 @@ All intermediate products are cached in <folder>/.eclipseforgehdr/ so re-renders
 and exports don't repeat the heavy work.
 """
 from __future__ import annotations
-import os, json, time
+import os, json, time, math
 import numpy as np
 from scipy import ndimage
 from .parallel import gaussian_filter as _pgauss   # scipy's, on several threads
@@ -305,6 +305,8 @@ def workdir(folder):
     from .brand import WORKDIR_NAME
     d = os.path.join(folder, WORKDIR_NAME)
     os.makedirs(d, exist_ok=True)
+    from .oldnames import migrate_workdir
+    migrate_workdir(d)
     return d
 
 
@@ -764,7 +766,13 @@ def _pfm_move_limit(pfm, use, ep):
 class RunStopped(RuntimeError):
     """The run stopped on purpose: the data cannot give a sound result with the
     settings as they are. The message says what is wrong and what to change;
-    the page shows it as such, not as a crash."""
+    the page shows it as such, not as a crash. `fix`, when given, is the one
+    setting to change ({"id": tab-2 control id, "value", "label"}): the page
+    offers it as a button that sets it and starts again."""
+
+    def __init__(self, msg, fix=None):
+        super().__init__(msg)
+        self.fix = fix
 
 
 def _stop_message(s, move_px, limit_px, tier_mode=None):
@@ -963,7 +971,13 @@ MOONFREE_MIN_Q = 30.0
 # 11: large Moon only: colour planes not measured on exposures whose Moon moves across the stack.
 # 12: find_disc keeps the first seed's circle as the fallback (build 9 threw it away when it
 #     was rough, leaving middle exposures of a multi-bracket set without a disc).
-STACK_BUILD = 12
+# 13: steady sky (only the longest steady stretch of totality stacked, in every
+#     exposure; a ring counts when 90 % of its frames are clear), one reference
+#     moment for every exposure with re-alignment on the corona, and the rotation
+#     rule (a turn only one exposure shows is refused and the set stacked again).
+#     None of these writes a cache key of its own, so a stack made before them
+#     was reused as it stood (0.34.0, 2026-12-02).
+STACK_BUILD = 13
 # The same threshold for the "mixed" setting, which is the user asking for the
 # Moon wherever the corona is thin and the corona only where it is solid. The
 # criterion is the MEASURED coverage of the pair's common corona, not the
@@ -1581,7 +1595,229 @@ def bracket_link(a, b, sat_a, sat_b, moon_a, moon_b, k_moon=1.3):
     return 0.5 * (out[0] + out[1]), d
 
 
-def _pfm_rate_prepass(paths, epoch, sz=1200):
+def _frames_brightness(fr, info=None):
+    """How bright each frame of one exposure is against the others:
+    {path: (time, brightness / the exposure's median)}. When `info` is a
+    dict, info["inner_R"] is the innermost ring that counted (Moon radii).
+
+    `fr` is the pre-pass's own table {path: (time, lum, sat, (cy, cx, R))}.
+    The corona is sampled on rings of 1.15-3.0 Moon radii round each frame's
+    own Moon; only rings unclipped in every frame count, and a frame's figure
+    is its rings' light added up against the same sum of the rings' medians
+    over the frames. So no pixel selection depends on a frame's own
+    brightness."""
+    th = np.linspace(0.0, 2.0 * np.pi, 360, endpoint=False)
+    sn, cs = np.sin(th), np.cos(th)
+    rs = np.arange(1.15, 3.01, 0.1)
+    ps = list(fr)
+    V, C = [], []
+    for p_ in ps:
+        _e, lum, sat, m = fr[p_]
+        H, W = lum.shape
+        ys = m[0] + rs[:, None] * m[2] * sn[None, :]
+        xs = m[1] + rs[:, None] * m[2] * cs[None, :]
+        out = (ys < 0) | (ys > H - 1) | (xs < 0) | (xs > W - 1)
+        yi = np.clip(np.rint(ys), 0, H - 1).astype(np.int64)
+        xi = np.clip(np.rint(xs), 0, W - 1).astype(np.int64)
+        v = lum[yi, xi]
+        c = sat[yi, xi] | out
+        V.append([float(np.median(v[k][~c[k]])) if int((~c[k]).sum()) > 180 else np.nan
+                  for k in range(len(rs))])
+        C.append(c.mean(axis=1))
+    V, C = np.asarray(V, float), np.asarray(C, float)
+    # a ring counts when it is clear in nearly every frame; a frame that clips
+    # it (a contact frame, a bright prominence) is measured on the rest of the
+    # rings. Requiring it clear in EVERY frame let one frame decide for all:
+    # a contact frame clipping 3 % of the 1.15 R ring dropped that ring from
+    # 83 frames of a test set, and the exposure's frames off their median fell
+    # from 51 % to 12 %.
+    use = (C < 0.02) & np.isfinite(V)
+    ok = use.mean(axis=0) >= STEADY_RING_SHARE
+    if int(ok.sum()) < 3:
+        return {}
+    med = np.array([np.median(V[use[:, k], k]) for k in np.flatnonzero(ok)])
+    pos = med > 0
+    if int(pos.sum()) < 3:
+        return {}
+    cols = np.flatnonzero(ok)[pos]
+    med = med[pos]
+    if info is not None:
+        info["inner_R"] = round(float(rs[cols[0]]), 2)
+    # the rings' light added up, so the bright inner corona decides, as in
+    # the per-exposure rule this choice stands in for. (The median of the
+    # rings' ratios follows the faint outer rings, where thin cloud ADDS
+    # scattered light: seven 1/60 s frames of a test set read +15 to +22 %
+    # in cloud that way, and -32 to -40 % by the light added up.) A frame
+    # missing rings is set against the medians of the rings it has, and
+    # needs rings holding at least half the light.
+    U = use[:, cols]
+    num = np.where(U, V[:, cols], 0.0).sum(axis=1)
+    den = (U * med[None, :]).sum(axis=1)
+    g = np.where(den >= 0.5 * float(med.sum()), num / np.maximum(den, 1e-12), np.nan)
+    return {p_: (float(fr[p_][0]), float(g[i])) for i, p_ in enumerate(ps) if np.isfinite(g[i]) and g[i] > 0}
+
+
+#: STEADY SKY (2026-11-27). A frame further than this from its exposure's
+#: median brightness is what the per-exposure rule leaves out ...
+STEADY_DROP = 0.15
+#: ... and when at least this share of an exposure's frames is, the brightness
+#: changed over the shoot (passing cloud) and the steady part is looked for
+STEADY_TRIGGER = 0.20
+#: steady: the 5th to 95th percentile of an exposure's frames within x1.22
+STEADY_RANGE = 1.22
+#: the steady part must hold at least this share of the measured frames
+STEADY_MIN_SHARE = 0.25
+#: a ring of the brightness measure counts when it is clear in this share of
+#: an exposure's frames
+STEADY_RING_SHARE = 0.9
+#: an exposure whose measure starts further out than this (Moon radii; its
+#: inner corona clipped) cannot see thin cloud: there cloud's dimming and the
+#: light it scatters outward cancel. On a 120 mm test set the 1/8 s frames,
+#: clear from 1.45 R, read 0.93-1.01 through cloud that dimmed the 1/60 s
+#: frames to 0.67-0.80; the 1 s frames, clear from about 1.95 R, read cloudy
+#: frames 1.11 against 0.84 clear. Such an exposure is named in the log; its
+#: series still takes part (a flat one never narrows the window)
+STEADY_INNER_MAX = 1.3
+
+
+def _steady_window(series):
+    """The longest stretch of the shoot in which every measured exposure's
+    brightness is steady, when it is not steady over the whole shoot.
+
+    series: {exposure: [(time, relative brightness), ...]} from
+    _frames_brightness. Returns (t0, t1, info) or (None, None, info)."""
+    S = {k: np.asarray(sorted(v), float) for k, v in series.items() if len(v) >= 5}
+    info = {"measured": {("%g" % k): len(v) for k, v in S.items()}}
+    if not S:
+        return None, None, info
+    off = {}
+    for k, v in S.items():
+        g = v[:, 1] / np.median(v[:, 1])
+        off[k] = float(np.mean(np.abs(np.log(g)) > np.log(1.0 + STEADY_DROP)))
+    info["off_share"] = {("%g" % k): round(x, 2) for k, x in off.items()}
+    if max(off.values()) < STEADY_TRIGGER:
+        return None, None, info
+    T = np.unique(np.round(np.concatenate([v[:, 0] for v in S.values()]), 1))
+    N = int(sum(len(v) for v in S.values()))
+    best = None
+    for i in range(len(T)):
+        for j in range(len(T) - 1, i, -1):
+            cnt, ok, lvl = 0, True, []
+            for k, v in S.items():
+                w = v[(v[:, 0] >= T[i] - 0.05) & (v[:, 0] <= T[j] + 0.05), 1]
+                if len(w) < 3:
+                    ok = False
+                    break
+                lo, hi = np.percentile(w, [5, 95])
+                if lo <= 0 or hi / lo > STEADY_RANGE:
+                    ok = False
+                    break
+                cnt += len(w)
+                lvl.append(float(np.median(w) / np.median(v[:, 1])))
+            if not ok:
+                continue
+            key = (cnt, float(np.mean(lvl)))
+            if best is None or key > best[0]:
+                best = (key, float(T[i]), float(T[j]), lvl)
+            break            # windows from this start only get shorter
+    if best is None:
+        info["why"] = "no steady stretch"
+        return None, None, info
+    cnt = best[0][0]
+    info.update(frames=cnt, of=N, level=[round(x, 3) for x in best[3]])
+    if cnt < max(STEADY_MIN_SHARE * N, 3 * len(S)):
+        info["why"] = "the steady stretch is too short"
+        return None, None, info
+    if cnt > 0.9 * N:
+        info["why"] = "nearly the whole shoot is steady"
+        return None, None, info
+    return best[1], best[2], info
+
+
+def _corona_polish(a, sa, b, sb, cy, cx, R, d0, search=8):
+    """How far exposure stack `b`, placed on `a` by d0 (ndimage.shift
+    convention), still lies off it on the corona: dict(dy, dx (px of these
+    stacks, to ADD to d0), c0 (match as placed), c1 (best match), border) or
+    None when there is too little corona to tell.
+
+    The log corona, high-passed, is compared directly where both stacks are
+    unclipped at 1.12-3.5 Moon radii: plain correlation over whole-pixel
+    shifts of +-search (at about 80 px per Moon radius), then a parabola
+    through the peak. No window taper and no phase whitening, so it holds
+    where the link network's correlation did not."""
+    f = max(1, int(round(float(R) / 80.0)))
+    H, W = a.shape
+    half = int(3.6 * R)
+    y0, y1 = max(int(cy) - half, 0), min(int(cy) + half, H)
+    x0, x1 = max(int(cx) - half, 0), min(int(cx) + half, W)
+    y1 -= (y1 - y0) % f
+    x1 -= (x1 - x0) % f
+    if (y1 - y0) // f < 6 * search or (x1 - x0) // f < 6 * search:
+        return None
+    A = np.asarray(a[y0:y1, x0:x1], np.float32)
+    SA = np.asarray(sa[y0:y1, x0:x1], bool)
+    Y, X = np.meshgrid(np.arange(y0, y1, dtype=np.float32) - np.float32(d0[0]),
+                       np.arange(x0, x1, dtype=np.float32) - np.float32(d0[1]), indexing="ij")
+    B = ndimage.map_coordinates(np.asarray(b, np.float32), [Y, X], order=1, mode="nearest")
+    SB = ndimage.map_coordinates(np.asarray(sb, np.float32), [Y, X], order=0, mode="constant", cval=1.0) > 0.5
+    del Y, X
+    if f > 1:
+        h_, w_ = A.shape[0] // f, A.shape[1] // f
+        A = A.reshape(h_, f, w_, f).mean(axis=(1, 3))
+        B = B.reshape(h_, f, w_, f).mean(axis=(1, 3))
+        SA = SA.reshape(h_, f, w_, f).any(axis=(1, 3))
+        SB = SB.reshape(h_, f, w_, f).any(axis=(1, 3))
+    yy, xx = np.mgrid[0:A.shape[0], 0:A.shape[1]]
+    rr = np.hypot((yy * f + y0 + 0.5 * (f - 1)) - cy, (xx * f + x0 + 0.5 * (f - 1)) - cx) / float(R)
+    ring = (rr > 1.12) & (rr < 3.5)
+    del yy, xx, rr
+    VA = ring & ~ndimage.binary_dilation(SA, iterations=4)
+    VB = ~ndimage.binary_dilation(SB, iterations=4)
+    if int((VA & VB).sum()) < 3000:
+        return None
+
+    def hp(im, v):
+        fl = max(1e-3 * float(np.median(im[v])), 1e-9) if v.any() else 1e-9
+        lg = np.log(np.maximum(im, fl))
+        return lg - ndimage.gaussian_filter(lg, 6.0)
+    HA, HB = hp(A, VA & VB), hp(B, VA & VB)
+    n0, n1 = A.shape
+    pd = int(search)
+    core = (slice(pd, n0 - pd), slice(pd, n1 - pd))
+    cc = np.full((2 * pd + 1, 2 * pd + 1), -1.0)
+    for dy in range(-pd, pd + 1):
+        for dx in range(-pd, pd + 1):
+            sl = (slice(pd - dy, n0 - pd - dy), slice(pd - dx, n1 - pd - dx))
+            m = VA[core] & VB[sl]
+            if int(m.sum()) < 2000:
+                continue
+            u = HA[core][m]
+            w = HB[sl][m]
+            u = u - u.mean()
+            w = w - w.mean()
+            den = float(np.sqrt((u * u).sum() * (w * w).sum()))
+            if den > 0:
+                cc[dy + pd, dx + pd] = float((u * w).sum()) / den
+    ky, kx = np.unravel_index(int(np.argmax(cc)), cc.shape)
+    border = ky in (0, 2 * pd) or kx in (0, 2 * pd)
+    sy = sx = 0.0
+    if not border:
+        c_ = cc[ky, kx]
+        for ax in (0, 1):
+            lo = cc[ky - 1, kx] if ax == 0 else cc[ky, kx - 1]
+            hi = cc[ky + 1, kx] if ax == 0 else cc[ky, kx + 1]
+            dn = lo - 2.0 * c_ + hi
+            if lo > -1.0 and hi > -1.0 and dn < 0:
+                o = float(np.clip(0.5 * (lo - hi) / dn, -0.5, 0.5))
+                if ax == 0:
+                    sy = o
+                else:
+                    sx = o
+    return {"dy": float(f * (ky - pd + sy)), "dx": float(f * (kx - pd + sx)),
+            "c0": float(cc[pd, pd]), "c1": float(cc[ky, kx]), "border": bool(border)}
+
+
+def _pfm_rate_prepass(paths, epoch, sz=1200, bright=None, bright_info=None):
     """The Moon's velocity against the corona (half-res px/s, (vy, vx)),
     measured ONCE on one tier before stacking, or (None, reason).
 
@@ -1617,6 +1853,13 @@ def _pfm_rate_prepass(paths, epoch, sz=1200):
         m = _frame_moon_fit(lum)
         if m is not None:
             fr[p] = (float(e), lum, sat, m)
+    if bright is not None and len(fr) >= 3:
+        # the frames' brightness against each other, for the steady-sky
+        # choice (they are decoded here anyway)
+        try:
+            bright.update(_frames_brightness(fr, bright_info))
+        except Exception:
+            pass
     if len(fr) < 3:
         return None, f"Moon found in {len(fr)} of {len(paths)} frames"
     ps = sorted(fr, key=lambda q: fr[q][0])
@@ -2361,12 +2604,12 @@ def _photometry_requested(folder, requested=None):
     marker files are honoured but no longer needed, and can be deleted.
     """
     _env = os.environ.get("ECLIPSEFORGE_PHOTOMETRY")
-    if _env in ("linfit", "hill"):
+    if _env == "linfit":
         return True
     if _env in ("scalar", "off", "none"):
         return False
     if any(os.path.exists(os.path.join(folder, _f)) for _f in
-           ("linear_fit_photometry.txt", "hill_photometry.txt")):
+           ("linear_fit_photometry.txt",)):
         return True
     if requested is not None:
         return str(requested) != "scalar"
@@ -2952,7 +3195,7 @@ def _linfit_mad(x, y, nmin=200, nmax=100000, rng=None):
 
     Its outlier resistance comes from the L1 objective itself rather than from
     any rejection step; the class documents no rejection parameters at all. The
-    LinearFit *process* adds a plain value-range filter (its reject-low and
+    published fit's *process* adds a plain value-range filter (its reject-low and
     reject-high) BEFORE this fit, which is a different mechanism again -- see
     the caller.
 
@@ -3005,7 +3248,7 @@ def _linfit_mad(x, y, nmin=200, nmax=100000, rng=None):
     slopes depend on the preprocessing, a fit run after a demosaic and a white
     balance is partly measuring those rather than a difference between the two
     exposures. Anyone comparing our per-channel numbers against a linear fit run
-    in that package will find ours smaller, and this table is the reason. `_hill_chain` therefore fits in the sensor
+    in that package will find ours smaller, and this table is the reason. `_linfit_chain` therefore fits in the sensor
     channel domain, before white balance, where the three channels are
     independent measurements of the same photons. That is a deliberate choice
     and this is the evidence for it.
@@ -3106,8 +3349,8 @@ def _linfit_clipped(x, y, iters=4, clip=3.0, nmin=200):
     return float(k), float(q), int(m.sum())
 
 
-# LinearFit's value-range rejection, in fractions of full scale. The PROCESS
-# applies these before the fit; the PCL class documents no rejection at all, so
+# The published fit's value-range rejection, in fractions of full scale. The PROCESS
+# applies these before the fit; its library class documents no rejection at all, so
 # this is the process's own step and not part of the estimator.
 #
 # CONFIRMED against a real installation of that package: the tool opens with
@@ -3116,19 +3359,19 @@ def _linfit_clipped(x, y, iters=4, clip=3.0, nmin=200):
 #
 # 0.92 is worth noting next to our own numbers rather than just copied: the
 # merge weight already goes hard to zero above 0.97 of saturation and starts
-# its knee at 0.87, so LinearFit's upper limit sits between the two. Three
+# its knee at 0.87, so the published fit's upper limit sits between the two. Three
 # independent choices landing in the same band is mild evidence that the band
 # is right, not that anyone copied anyone.
-_HILL_REJECT_LOW = 0.0
-_HILL_REJECT_HIGH = 0.92
+_LINFIT_REJECT_LOW = 0.0
+_LINFIT_REJECT_HIGH = 0.92
 
 
-def _hill_chain(bayer, sat_half, secs, links_good, cal, sat_level, pedestal,
-                progress, stats):
+def _linfit_chain(bayer, sat_half, secs, links_good, cal, sat_level, pedestal,
+                progress, stats, shifts=None):
     """The published photometric combine: a per-channel LINEAR FIT between neighbours.
 
     THE PUBLISHED METHOD, implemented as described rather than as re-derived.
-    From the Advanced Solar Eclipse Photography talk (~52:36-55:22, ~58:10-59:23,
+    From a conference talk on eclipse HDR processing (~52:36-55:22, ~58:10-59:23,
     ~1:00:27-1:01:06) and its slides:
 
       - each exposure is fitted to its NEIGHBOUR, not to a distant reference,
@@ -3141,8 +3384,8 @@ def _hill_chain(bayer, sat_half, secs, links_good, cal, sat_level, pedestal,
       - the fit is an astronomy package's linear fit: a slope AND an offset, PER COLOUR
         CHANNEL (the slide shows Y = 3.05x + -0.01);
 
-    WHAT LinearFit ACTUALLY IS, from its own documentation rather than from an
-    assumption about it. The PCL class reference calls it "robust straight line
+    WHAT THAT FIT ACTUALLY IS, from its own documentation rather than from an
+    assumption about it. Its class reference calls it "robust straight line
     fitting by minimization of mean absolute deviation", describes the intercept
     as "a constant additive pedestal present in the whole dataset", and
     documents NO rejection parameters -- the robustness is the L1 objective
@@ -3164,7 +3407,7 @@ def _hill_chain(bayer, sat_half, secs, links_good, cal, sat_level, pedestal,
 
     which is exactly `K * (raw/sec) + Q` with K constrained to 1/cal and Q
     constrained to -pedestal/(sec*cal). This function lets K and Q be free, per
-    tier and per channel, which is what LinearFit does.
+    tier and per channel, which is what the published fit does.
 
     ON THE MEASUREMENTS THAT SAID IT WOULD NOT HELP MUCH. Measured on a 14-tier
     test set, the colour freedom buys nothing resolvable (the three channels
@@ -3226,6 +3469,13 @@ def _hill_chain(bayer, sat_half, secs, links_good, cal, sat_level, pedestal,
         pa = _prev if _prev is not None else _bayer_planes(bayer[secs[i]])
         pb = _bayer_planes(bayer[secs[i + 1]])
         _prev = pb
+        # THE PAIR COMPARED IN ONE PLACE (2026-11-27): `shifts` holds where
+        # each tier sits against the others when they lie far apart (see
+        # _link_shift in run); the next tier is moved onto this one before
+        # the pixel-by-pixel fit. None (tiers together): as before.
+        if shifts:
+            _d = (shifts[secs[i + 1]][0] - shifts[secs[i]][0], shifts[secs[i + 1]][1] - shifts[secs[i]][1])
+            pb = {c_: ndimage.shift(v_, _d, order=1, mode="nearest") for c_, v_ in pb.items()}
         _qbad = False
         g = links_good[i]
         if g is not None:
@@ -3241,7 +3491,7 @@ def _hill_chain(bayer, sat_half, secs, links_good, cal, sat_level, pedestal,
         sub = (rs.choice(_ng, 300000, replace=False) if _ng > 300000
                else slice(None))
         _h, _w = g.shape
-        # LinearFit's reject-low / reject-high: a plain value-range filter on
+        # The published fit's reject-low / reject-high: a plain value-range filter on
         # BOTH images, applied before the fit, in fractions of full scale. Not
         # an outlier test -- the estimator does its own robustness -- so it uses
         # the raw level, and the same pixels for all three channels.
@@ -3252,10 +3502,10 @@ def _hill_chain(bayer, sat_half, secs, links_good, cal, sat_level, pedestal,
             _lvA += _wt * pa[c][:_h, :_w][g][sub]
             _lvB += _wt * pb[c][:_h, :_w][g][sub]
         _sl = max(float(sat_level), 1e-9)
-        _keep = ((_lvA / 4.0 / _sl > _HILL_REJECT_LOW)
-                 & (_lvA / 4.0 / _sl < _HILL_REJECT_HIGH)
-                 & (_lvB / 4.0 / _sl > _HILL_REJECT_LOW)
-                 & (_lvB / 4.0 / _sl < _HILL_REJECT_HIGH))
+        _keep = ((_lvA / 4.0 / _sl > _LINFIT_REJECT_LOW)
+                 & (_lvA / 4.0 / _sl < _LINFIT_REJECT_HIGH)
+                 & (_lvB / 4.0 / _sl > _LINFIT_REJECT_LOW)
+                 & (_lvB / 4.0 / _sl < _LINFIT_REJECT_HIGH))
         # HOW MUCH THE LINK CAN ACTUALLY CONSTRAIN. Two free parameters need
         # pixels where BOTH exposures carry real signal, not merely pixels the
         # mask let through. On a 14-tier bracket the short end has almost none:
@@ -3267,7 +3517,7 @@ def _hill_chain(bayer, sat_half, secs, links_good, cal, sat_level, pedestal,
         # limb (variance 0.074 -> 0.206).
         #
         # So the model is reduced to what the data supports:
-        #   plenty of overlap  -> slope and offset, the full LinearFit
+        #   plenty of overlap  -> slope and offset, the full published fit
         #   thin overlap       -> slope only; an offset there is fitted noise
         #   almost none        -> the exposure ratio, as the scalar chain does
         _both = ((_lvA / 4.0 / _sl > 0.02) & (_lvB / 4.0 / _sl > 0.02))
@@ -3465,7 +3715,7 @@ def _hill_chain(bayer, sat_half, secs, links_good, cal, sat_level, pedestal,
         if d > _dev:
             _dev, _worst = d, s
     _col = float(np.max(np.abs(K[mid] / max(float(np.mean(K[mid])), 1e-9) - 1.0)))
-    stats["hill_chain"] = {
+    stats["linfit_chain"] = {
         "K": {("%g" % s): [round(float(v), 5) for v in Kd[s]] for s in secs},
         "Q": {("%g" % s): [round(float(v), 4) for v in Qd[s]] for s in secs},
         "links_fallen_back": nfell,
@@ -3495,8 +3745,8 @@ def _hill_chain(bayer, sat_half, secs, links_good, cal, sat_level, pedestal,
     # ECLIPSEFORGE_LINFIT_MAXDEV sets the limit in percent (0 = no guard).
     _lim = float(os.environ.get("ECLIPSEFORGE_LINFIT_MAXDEV", "") or 25.0)
     if _lim > 0 and 100 * _dev > _lim:
-        stats["hill_chain"]["rejected"] = True
-        stats["hill_chain"]["rejected_reason"] = (
+        stats["linfit_chain"]["rejected"] = True
+        stats["linfit_chain"]["rejected_reason"] = (
             f"worst change {100 * _dev:.1f}% > {_lim:.0f}%")
         progress.log(
             f"[warn] linear-fit chain moved {_exp_name(float(_worst))} by "
@@ -3542,11 +3792,11 @@ def _hill_chain(bayer, sat_half, secs, links_good, cal, sat_level, pedestal,
             del _pl, _anyneg
     except Exception as _e:
         progress.log(f"[warn] linear-fit chain: negativity check skipped ({_e})", None)
-    stats["hill_chain"]["neg_where_carrying_pct"] = round(100 * _negmax, 2)
+    stats["linfit_chain"]["neg_where_carrying_pct"] = round(100 * _negmax, 2)
     _nlim = float(os.environ.get("ECLIPSEFORGE_LINFIT_NEGMAX", "") or 1.0)
     if _nlim > 0 and 100 * _negmax > _nlim:
-        stats["hill_chain"]["rejected"] = True
-        stats["hill_chain"]["rejected_reason"] = (
+        stats["linfit_chain"]["rejected"] = True
+        stats["linfit_chain"]["rejected_reason"] = (
             f"{100 * _negmax:.1f}% of the {_exp_name(float(_negtier))} tier's own pixels "
             f"negative after the fit")
         progress.log(
@@ -5284,7 +5534,9 @@ def _place(img, dy, dx, order=1, mode="nearest", cval=0.0, unsq=None, origin=(0.
     S = np.asarray(unsq["S"], float)
     C = (np.asarray(unsq["C"], float) - np.asarray(origin, float)) * float(scale)
     Si = np.linalg.inv(S)
-    off = C - Si @ C - np.array([dy, dx], float)
+    # "t": a shift added before the matrix (a turn about another centre than C)
+    t = np.asarray(unsq.get("t") or (0.0, 0.0), float) * float(scale)
+    off = C - Si @ C - np.array([dy, dx], float) - t
     return ndimage.affine_transform(img, Si, offset=off, order=order, mode=mode, cval=cval)
 
 
@@ -5294,7 +5546,8 @@ def _unsq_point(p, unsq, origin=(0.0, 0.0), scale=1.0):
         return tuple(p)
     S = np.asarray(unsq["S"], float)
     C = (np.asarray(unsq["C"], float) - np.asarray(origin, float)) * float(scale)
-    q = S @ (np.asarray(p[:2], float) - C) + C
+    t = np.asarray(unsq.get("t") or (0.0, 0.0), float) * float(scale)
+    q = S @ (np.asarray(p[:2], float) + t - C) + C
     return (float(q[0]), float(q[1]))
 
 
@@ -5308,7 +5561,23 @@ def _cp_clip(cmax, cp):
     return ndimage.maximum_filter(cmax, size=2 * k + 1) if k > 0 else cmax
 
 
-def run(folder, progress: Progress, crop_pc=1600, denoise="off",
+class RotationRerun(Exception):
+    """One exposure turned within itself while the others did not
+    (rotation.contradicted): the stack is made again without that turn."""
+
+
+def run(folder, progress, *args, **kw):
+    """The pipeline (_run_once). When the frame rotation check finds that one
+    exposure's turn is contradicted by the others, the run is made a second
+    time with that turn refused (rotation_veto.json in the work folder, read
+    and removed at the start of that run)."""
+    try:
+        return _run_once(folder, progress, *args, **kw)
+    except RotationRerun:
+        return _run_once(folder, progress, *args, **kw)
+
+
+def _run_once(folder, progress: Progress, crop_pc=1600, denoise="off",
         earthshine=False, despeckle=True, frames="all", export_tiers=False,
         tier_linear=False, flat_dir=None, feather="taper",
         wb_source="camera", demosaic_method="mhc",
@@ -5317,7 +5586,7 @@ def run(folder, progress: Progress, crop_pc=1600, denoise="off",
         fnrgf_preset="published", stack_combine="clip",
         align_filter="isotropic", align_corr="semi",
         intra_lock="corona", partialconv=True, colour_planes="auto",
-        align_mode="auto", bracket_mode="tiers", _sub=None):
+        align_mode="auto", bracket_mode="tiers", _sub=None, noise_map=False):
     # every option, as given: HDR per bracket runs each bracket with the same
     _run_kw = dict(crop_pc=crop_pc, denoise=denoise, earthshine=earthshine,
                    despeckle=despeckle, frames=frames, export_tiers=False,
@@ -5329,6 +5598,15 @@ def run(folder, progress: Progress, crop_pc=1600, denoise="off",
                    align_filter=align_filter, align_corr=align_corr,
                    intra_lock=intra_lock, partialconv=partialconv,
                    colour_planes=colour_planes, align_mode=align_mode)
+    # THE NOISE MAP (lab, 2026-11-23): every tier is also stacked from its
+    # frames in two interleaved halves A and B; (A - B), scaled to the noise of
+    # the full stack, holds no corona at all, only noise. It goes through the
+    # merge with the merge's own weights, which gives one honest realisation of
+    # the picture's noise (noise_lum.npy) -- measured, not modelled.
+    _halfstack = bool(noise_map) and not _sub and str(bracket_mode or "tiers").lower() != "hdr"
+    if noise_map and not _halfstack:
+        progress.log("noise map: not made in this mode (HDR per bracket)", None)
+    noise_bayer = {}
     from . import flat as _flat
     from . import dark as _dark
     # WHAT THE FRAMES OF ONE TIER ARE ALIGNED ON. "corona" ignores the Moon
@@ -5400,6 +5678,7 @@ def run(folder, progress: Progress, crop_pc=1600, denoise="off",
                          "despeckle": bool(despeckle), "frames": frames,
                          "export_tiers": bool(export_tiers),
                          "tier_linear": bool(tier_linear),
+                         "noise_map": bool(_halfstack),
                          "feather": str(feather),
                          "wb_source": str(wb_source),
                          "demosaic": str(demosaic_method),
@@ -5536,6 +5815,10 @@ def run(folder, progress: Progress, crop_pc=1600, denoise="off",
     else:
         t0 = min(tier_time.values())
         tier_time = {kk: vv - t0 for kk, vv in tier_time.items()}
+    # THE TIME ZERO of the tiers' times (the Moon track): the earliest tier's mean
+    # time, on the same clock as _epoch; kept to tell the report how far it lies
+    # from its named zero, the first stacked frame (shot_first)
+    _tt_zero = t0 if _tt_real else None
 
     progress.log(f"{len(secs)} exposure tiers: " +
                  ", ".join(f"{s:g}s x{len(tiers[s])}" for s in secs), 0.03)
@@ -5628,6 +5911,8 @@ def run(folder, progress: Progress, crop_pc=1600, denoise="off",
     _pfm_tiers = {}
     _pfm_v = None
     _pfm_vinfo = {}
+    _steady_series = {}      # per measured exposure: {frame: (time, relative brightness)}
+    _steady_inner = {}       # per measured exposure: innermost ring measured (Moon radii)
     if _pfm_on:
         progress.log(f"Moon placed per frame: every tier stacked with the Moon of "
                      f"{_pfm_tref - min(_pfm_t):.0f} s into the {np.ptp(_pfm_t):.0f} s shoot"
@@ -5655,7 +5940,10 @@ def run(folder, progress: Progress, crop_pc=1600, denoise="off",
             _vt = _cand[max(0, _k - 1):_k + 2] if len(_cand) >= 3 else _cand
             _got = []
             for _vs in _vt:
-                _v1, _i1 = _pfm_rate_prepass(tiers[_vs], _pfm_ep)
+                _steady_series[_vs] = {}
+                _steady_inner[_vs] = {}
+                _v1, _i1 = _pfm_rate_prepass(tiers[_vs], _pfm_ep, bright=_steady_series[_vs],
+                                             bright_info=_steady_inner[_vs])
                 if _v1 is None:
                     progress.log(f"Moon velocity not measured on the {_exp_name(_vs)} tier ({_i1})", None)
                     continue
@@ -5691,6 +5979,71 @@ def run(folder, progress: Progress, crop_pc=1600, denoise="off",
         except Exception as _e:
             progress.log(f"[warn] Moon velocity pre-pass failed ({_e}): each tier fits its own", None)
             _pfm_v = None
+    # ONE STEADY SKY FOR ALL EXPOSURES (2026-11-27). When the brightness of
+    # the frames changes over the shoot (cloud passing), the rule further
+    # down leaves frames out exposure by exposure, each against its own
+    # median: on a 120 mm wide-field set (4 min of repeated brackets, thin
+    # cloud for the first 2 min 15 s) it left out 46 of 81 and 40 of 75 short
+    # frames and none of the long ones, so every exposure held another mix of
+    # cloudy and clear sky. Cloud is not a factor on the whole frame (it dims
+    # the inner corona and spreads light outward), so the exposures then
+    # disagreed where one takes over from the next: by 9-21 % round the Moon,
+    # and rings showed. With the frames of the clear 1 min 45 s alone, in
+    # every exposure: 0.7 %, and no rings. The frames' brightness is measured
+    # in the pre-pass above (they are decoded there anyway); when it is not
+    # steady, the longest stretch in which every measured exposure is steady
+    # is kept for ALL exposures. Frames forced in by hand stay. Sets whose
+    # brightness is steady are not touched. ECLIPSEFORGE_NO_STEADY=1 switches
+    # it off.
+    if (_pfm_on and not _sub and _steady_series
+            and os.environ.get("ECLIPSEFORGE_NO_STEADY", "") in ("", "0")):
+        try:
+            _st0, _st1, _sti = _steady_window({k: list(v.values()) for k, v in _steady_series.items()})
+            _st_blind = {("%g" % k): v["inner_R"] for k, v in _steady_inner.items()
+                      if v.get("inner_R") is not None and v["inner_R"] > STEADY_INNER_MAX
+                      and ("%g" % k) in _sti.get("off_share", {})}
+            if _st_blind:
+                _sti["inner_clipped_R"] = _st_blind
+            stats["steady_sky"] = dict(_sti)
+            if _st0 is not None:
+                _new, _out = {}, []
+                for s_ in secs:
+                    _kp = [p_ for p_ in tiers[s_]
+                           if p_ in _forced or _pfm_ep.get(p_) is None
+                           or (_st0 - 0.6 <= _pfm_ep[p_] <= _st1 + 0.6)]
+                    if not _kp:
+                        _kp = list(tiers[s_])      # an exposure shot only outside it stays whole
+                    _out += [p_ for p_ in tiers[s_] if p_ not in _kp]
+                    _new[s_] = _kp
+                if _out:
+                    _tb0 = min(_pfm_t)
+                    for s_ in secs:
+                        tiers[s_] = _new[s_]
+                    stats["steady_sky"].update(
+                        t0_s=round(_st0 - _tb0, 1), t1_s=round(_st1 - _tb0, 1),
+                        left_out=sorted(os.path.basename(p_) for p_ in _out))
+                    _pfm_t = [_pfm_ep[p_] for s_ in secs for p_ in tiers[s_] if _pfm_ep.get(p_) is not None]
+                    # the Moon's instant: mid-totality when the kept frames span it, else their middle
+                    _mid_k = (_tb0 + float(_ct["mid_s"])) if _ct else None
+                    if _mid_k is not None and min(_pfm_t) <= _mid_k <= max(_pfm_t):
+                        _pfm_tref = _mid_k
+                    else:
+                        _pfm_tref = 0.5 * (min(_pfm_t) + max(_pfm_t))
+                        if _ct:
+                            stats["contacts"]["moon_instant"] = "middle of the frames used"
+                    progress.log(
+                        f"[warn] brightness not steady over the shoot (frames beyond {100 * STEADY_DROP:.0f}% of "
+                        "their exposure's median: "
+                        + ", ".join((f"{_exp_name(float(k))} {100 * v:.0f}%" if k not in _st_blind else
+                                     f"{_exp_name(float(k))} {100 * v:.0f}% (inner corona clipped, measured "
+                                     f"from {_st_blind[k]:.2f} R: cannot see thin cloud)")
+                                    for k, v in _sti["off_share"].items())
+                        + f"): only the steady part is stacked, {_st0 - _tb0:.0f} s to {_st1 - _tb0:.0f} s after "
+                        f"the first frame, in every exposure; {len(_out)} frame(s) outside it left out "
+                        f"(force frames in 1 Images to keep them); the Moon is placed for "
+                        f"{_pfm_tref - _tb0:.0f} s", None)
+        except Exception as _e:
+            progress.log(f"[warn] steady-sky choice skipped ({_e})", None)
     if _clip_stack:
         progress.log(f"per-tier combine: kappa-sigma clipped mean "
                      f"(kappa {STACK_KAPPA:g})", None)
@@ -5792,6 +6145,36 @@ def run(folder, progress: Progress, crop_pc=1600, denoise="off",
             _black_meas = None
             progress.log(f"[warn] black level measurement skipped ({_e})", None)
     _set_discs = []      # (cy, cx, R) half-res of frames whose disc agreed, all tiers so far
+    _ref_anchor = None   # the first exposure's reference frame: its time, the frames' drift, the Moon's radius
+    # FRAME ROTATION (2026-11-25, see rotation.py): turns measured within each
+    # tier (rows: dt, theta, err) and the time of each tier's reference frame,
+    # for the rate across tiers further down
+    from . import rotation as _rotm
+    _rot_on = _rotm.enabled() and not _sub
+    # (2026-11-27, lab) a file "no_rotation" in the work folder switches the
+    # turn correction off for one set, as ECLIPSEFORGE_NO_ROTATION does
+    if _rot_on and os.path.exists(os.path.join(workdir(folder), "no_rotation")):
+        _rot_on = False
+        progress.log("frame rotation check off for this set (no_rotation file)", None)
+    # a turn refused because the other exposures do not turn (rotation_veto.json,
+    # written by the first run when rotation.contradicted found one): read once
+    _rot_veto = set()
+    _rot_vf = os.path.join(workdir(folder), "rotation_veto.json")
+    if _rot_on and not _sub and os.path.exists(_rot_vf):
+        try:
+            with open(_rot_vf) as _f:
+                _rot_veto = {float(x) for x in json.load(_f).get("tiers", [])}
+        except Exception:
+            _rot_veto = set()
+        try:
+            os.remove(_rot_vf)
+        except OSError:
+            pass
+    _rot_rows, _rot_tbest, _rot_intra = [], {}, {}
+    _rot_bench = _rotm.bench_rate() if not _sub else None
+    _rot_t0 = min(_pfm_t) if _pfm_t else None
+    if _rot_bench:
+        progress.log(f"[odd] frames turned for a test: {_rot_bench:+.3f} deg per minute", None)
     for s in secs:
         files = tiers[s]
         lums, sats, bayers = {}, {}, {}
@@ -6188,6 +6571,14 @@ def run(folder, progress: Progress, crop_pc=1600, denoise="off",
         for p, bay, sat_level in raw_bayers:
             if flat_master is not None:
                 bay /= flat_master
+            if _rot_bench and _rot_t0 is not None and _pfm_ep.get(p) is not None:
+                # bench only: the frame turned about its centre as an alt-az
+                # mount would turn it, by its clock time
+                _bt = np.radians(_rot_bench / 60.0 * (_pfm_ep[p] - _rot_t0))
+                _bh, _bw = bay.shape
+                bay = _rotm.rotate_bayer(bay, -_bt, _bh / 2.0, _bw / 2.0)
+                sats[p] = _rotm.rotate(sats[p].astype(np.float32), -_bt, _bh / 4.0 - 0.25,
+                                       _bw / 4.0 - 0.25, order=0, mode="nearest") > 0.5
             lums[p] = half_luma(bay)
             bayers[p] = bay
         del raw_bayers
@@ -6252,10 +6643,49 @@ def run(folder, progress: Progress, crop_pc=1600, denoise="off",
 
         ranked = sorted(scores, key=scores.get, reverse=True)
         best = ranked[0]
+        # REFERENCE FRAMES FROM THE SAME MOMENT (2026-11-27). Each exposure is
+        # stacked onto its sharpest frame. Without tracking the picture drifts
+        # across the sensor (a 120 mm test set: about 1 px/s half-res), and
+        # the sharpest frames of two exposures can lie minutes apart: 3.5 min
+        # there, the stacks more than 400 px (three Moon radii) from each
+        # other, where the links between the exposures failed (0 of 3 on the
+        # corona alone, 5 px network residual). The first exposure's reference
+        # frame sets the moment; a later exposure whose sharpest frame would
+        # lie more than half a Moon radius of drift from it takes its
+        # sharpest frame within that distance instead. With tracking the
+        # drift is small and nothing changes.
+        try:
+            _te = {q: _pfm_ep.get(q) for q in ranked}
+            _tq = [q for q in ranked if _te[q] is not None]
+            if _ref_anchor is None:
+                if len(_tq) >= 3 and _te.get(best) is not None and _radii:
+                    _ta = np.array([_te[q] for q in _tq], float)
+                    if np.ptp(_ta) > 0:
+                        _ly, _ = _robust_line(_ta - _ta.mean(), np.array([centers[q][0] for q in _tq], float))
+                        _lx, _ = _robust_line(_ta - _ta.mean(), np.array([centers[q][1] for q in _tq], float))
+                        _ref_anchor = {"t": float(_te[best]), "v": float(np.hypot(_ly[0], _lx[0])),
+                                       "R": float(np.median(list(_radii.values()))), "sec": s}
+            elif (_te.get(best) is not None and best not in _forced
+                  and _ref_anchor["v"] * abs(_te[best] - _ref_anchor["t"]) > 0.5 * _ref_anchor["R"]):
+                _tl = 0.5 * _ref_anchor["R"] / max(_ref_anchor["v"], 1e-9)
+                _near = [q for q in ranked if _te[q] is not None and abs(_te[q] - _ref_anchor["t"]) <= _tl]
+                _nb = _near[0] if _near else min(_tq, key=lambda q: abs(_te[q] - _ref_anchor["t"]))
+                if _nb != best:
+                    progress.log(
+                        f"{_exp_name(s)}: reference frame {os.path.basename(_nb)} taken near the "
+                        f"{_exp_name(_ref_anchor['sec'])} exposure's in time ({abs(_te[_nb] - _ref_anchor['t']):.0f} s "
+                        f"from it; the sharpest, {os.path.basename(best)}, lies "
+                        f"{abs(_te[best] - _ref_anchor['t']):.0f} s away, about "
+                        f"{2 * _ref_anchor['v'] * abs(_te[best] - _ref_anchor['t']):.0f} px of drift)", None)
+                    best = _nb
+        except Exception as _e:
+            progress.log(f"[warn] {_exp_name(s)}: reference frame near the first exposure's not chosen ({_e})", None)
         if frames == "best":
-            use = ranked[:1]
+            use = [best]
         elif frames == "best50":
             use = ranked[:max(1, (len(ranked) + 1) // 2)]
+            if best not in use:
+                use = [best] + use
         else:
             use = ranked
         use = use + [q for q in ranked if q in _forced and q not in use]
@@ -6560,6 +6990,60 @@ def run(folder, progress: Progress, crop_pc=1600, denoise="off",
                 if _spr > 1.0:
                     progress.log(f"{_exp_name(s)}: frame brightness spread {_spr:.1f}%, "
                                  f"corrected per frame", None)
+        # FRAME ROTATION WITHIN THE TIER (2026-11-25). Only where the tier
+        # spans enough time for a turn to matter at all (a burst of 0.3 s
+        # cannot turn by anything); measured against the reference frame on
+        # the corona, fitted as one rate through the clock times, applied only
+        # when rotation.decide() says it is there. Otherwise nothing changes.
+        _rot_p = {}
+        _rcy, _rcx = centers[best]
+        if _rot_on and len(use) >= 2 and not _keep_reg and _rt:
+            try:
+                _tb_ = _pfm_ep.get(best)
+                _rot_tbest[s] = _tb_
+                _dts = {p: (_pfm_ep[p] - _tb_) for p in use
+                        if p != best and p not in _drop and _pfm_ep.get(p) is not None and _tb_ is not None}
+                _need = [p for p in use if p != best and p not in _drop]
+                if _dts and len(_dts) == len(_need):
+                    _span = max(abs(v) for v in _dts.values())
+                    if math.radians(_rotm.RATE_MAX_DEG_MIN / 60.0) * _span * 2 * _rt >= _rotm.ROT_MIN_LIMB_PX:
+                        _okb, _ = _rotm.valid_mask(lums[best], sats[best], _rcy, _rcx, _rt)
+                        _rows = []
+                        for p in _need:
+                            if p not in _shifts:
+                                _shifts[p] = _shift_of(p)
+                            _dy, _dx = _shifts[p][0], _shifts[p][1]
+                            _mv = _shifted.get(p)
+                            if _mv is None:
+                                _mv = ndimage.shift(lums[p], (_dy, _dx), order=3, mode="nearest")
+                                _shifted[p] = _mv
+                            _sm = ndimage.shift(sats[p].astype(np.float32), (_dy, _dx), order=0,
+                                                mode="nearest") > 0.5
+                            _okm, _ = _rotm.valid_mask(_mv, _sm, _rcy, _rcx, _rt)
+                            _r = _rotm.measure(lums[best], _mv, _okb, _okm, _rcy, _rcx, _rt)
+                            if _r is not None:
+                                _rows.append((_dts[p], _r["theta"], _r["err"]))
+                        _rot_rows.extend(_rows)
+                        _fit = _rotm.fit_rate(_rows)
+                        _go, _why = _rotm.decide(_fit, list(_dts.values()), 2 * _rt)
+                        if _go and any(abs(float(s) - v_) < 1e-9 for v_ in _rot_veto):
+                            _go = False
+                            _why += "; refused: the other exposures do not turn, and a real turn is the camera's"
+                        _rot_intra[s] = {"rate_deg_min": (round(math.degrees(_fit["rate"]) * 60, 4)
+                                                          if _fit else None),
+                                         "err_deg_min": (round(math.degrees(_fit["err"]) * 60, 4)
+                                                         if _fit else None),
+                                         "applied": _go, "why": _why, "n_frames": len(_rows)}
+                        quality[s]["rotation"] = _rot_intra[s]
+                        if _go:
+                            _rot_p = {p: _fit["rate"] * _dts[p] for p in _need}
+                        progress.log(f"{_exp_name(s)}: frames turn {_why}"
+                                     + ("; turned back" if _go else ""), None)
+            except Exception as _e:
+                progress.log(f"[warn] {_exp_name(s)}: frame rotation not measured ({_e})", None)
+                _rot_p = {}
+        elif _rot_on and _pfm_ep.get(best) is not None:
+            _rot_tbest[s] = _pfm_ep.get(best)
         _n_added = 1
         _gb = _gain.get(best, 1.0)
         if best in _drop:
@@ -6570,6 +7054,14 @@ def run(folder, progress: Progress, crop_pc=1600, denoise="off",
             acc_h /= np.float32(_gb); acc_b /= np.float32(_gb)
             if _clip_stack:
                 _clip_h = [acc_h.copy()]; _clip_b = [acc_b.copy()]
+        # the noise map's two halves: the frames in turn, A, B, A, B ...
+        # (unweighted, after the per-frame brightness correction)
+        _hsA = _hsB = None
+        _hsn = [0, 0]
+        if _halfstack:
+            _hsA = acc_b.copy() if best not in _drop else np.zeros_like(acc_b)
+            _hsn[0] = 0 if best in _drop else 1
+            _hsB = np.zeros_like(acc_b)
         _wsum_h = _wsum_b = None
         if _pfm is not None:
             def _pfm_w(q):
@@ -6588,9 +7080,28 @@ def run(folder, progress: Progress, crop_pc=1600, denoise="off",
             _lock[_mode] += 1
             _intra.append(float(np.hypot(dy, dx)) * 2.0)
             _sh = _shifted.pop(p, None)
-            if _sh is None:
+            _th = _rot_p.get(p)
+            if _th:
+                # shift and turn in one resample, about the reference frame's
+                # Sun; the mosaic plane by plane (rotation.rotate_bayer)
+                _sh = _rotm.rotate(lums[p], _th, _rcy, _rcx, dy, dx)
+                _kp = _sat_keep(sats[p], bayers[p].shape, 0.0, 0.0)
+                _sb = _rotm.rotate_bayer(bayers[p], _th, 2 * _rcy + 0.5, 2 * _rcx + 0.5,
+                                         2 * dy, 2 * dx, keep=(None if _kp is None else
+                                         _rotm.rotate(_kp.astype(np.float32), _th, 2 * _rcy + 0.5,
+                                                      2 * _rcx + 0.5, 2 * dy, 2 * dx, order=0) > 0.5))
+                # the turn moves the frame's corners by up to |theta| x half
+                # its diagonal: that much more of every edge is replicated
+                _rm = abs(_th) * 0.5 * float(np.hypot(*bayers[p].shape))
+                _edge[s] = [max(_edge[s][0], max(0.0, dy * 2) + _rm),
+                            max(_edge[s][1], max(0.0, -dy * 2) + _rm),
+                            max(_edge[s][2], max(0.0, dx * 2) + _rm),
+                            max(_edge[s][3], max(0.0, -dx * 2) + _rm)]
+            elif _sh is None:
                 _sh = ndimage.shift(lums[p], (dy, dx), order=3, mode="nearest")
-            if INTRA_SUBPIXEL:
+            if _th:
+                pass                    # placed to the sub-pixel by the turn already
+            elif INTRA_SUBPIXEL:
                 _sb, _rr = shift_bayer_subpixel(bayers[p], dy * 2, dx * 2,
                                                 keep=_sat_keep(sats[p], bayers[p].shape,
                                                                dy * 2, dx * 2))
@@ -6601,6 +7112,13 @@ def run(folder, progress: Progress, crop_pc=1600, denoise="off",
             if abs(_g - 1.0) > 0.002:
                 _sh /= np.float32(_g); _sb /= np.float32(_g)
             _n_added += 1
+            if _hsA is not None:
+                if (_hsn[0] + _hsn[1]) % 2 == 0:
+                    _hsA += _sb
+                    _hsn[0] += 1
+                else:
+                    _hsB += _sb
+                    _hsn[1] += 1
             if _pfm is not None:
                 _wq = _pfm_w(p)
                 _wqb = _up2(_wq, _sb.shape)
@@ -6626,8 +7144,12 @@ def run(folder, progress: Progress, crop_pc=1600, denoise="off",
             # the clipped data is; the merge then tested the averaged mosaic
             # and let a photosite clipped in one frame of four through,
             # biased low. The merge now also invalidates this union.
-            sat_u |= ndimage.shift(sats[p].astype(np.float32), (dy, dx), order=0,
-                                   mode="constant", cval=0.0) > 0.5
+            if _th:
+                sat_u |= _rotm.rotate(sats[p].astype(np.float32), _th, _rcy, _rcx, dy, dx,
+                                      order=0, mode="constant") > 0.5
+            else:
+                sat_u |= ndimage.shift(sats[p].astype(np.float32), (dy, dx), order=0,
+                                       mode="constant", cval=0.0) > 0.5
         if _intra_res:
             quality[s]["intra_subpixel_px"] = _intra_res
             progress.log(f"{_exp_name(s)}: frames placed to the sub-pixel, "
@@ -6733,6 +7255,18 @@ def run(folder, progress: Progress, crop_pc=1600, denoise="off",
         if _clip_stack:
             _clip_h = _clip_b = None
         sat_half[s] = sat_u
+        if _hsA is not None:
+            # (mean A - mean B) * sqrt(nA nB) / n has the noise of the mean of
+            # all n frames and no signal; a tier of one frame has no second
+            # half and no measurement
+            _nA, _nB = _hsn
+            if _nA >= 1 and _nB >= 1:
+                noise_bayer[s] = ((_hsA / np.float32(_nA) - _hsB / np.float32(_nB))
+                                  * np.float32(np.sqrt(_nA * _nB) / (_nA + _nB))).astype(np.float16)
+            else:
+                noise_bayer[s] = None
+            quality[s]["noise_halves"] = [int(_nA), int(_nB)]
+            _hsA = _hsB = None
         n_done += 1
         quality[s]["n_stacked"] = int(_n_added)
         if _drop:
@@ -6815,7 +7349,10 @@ def run(folder, progress: Progress, crop_pc=1600, denoise="off",
         progress.log(f"[warn] brightness per bracket not measured ({_e})", None)
 
     # --- cross-tier alignment: lag-1 + lag-2 phase correlation, global LS ---
-    if os.environ.get("ECLIPSEFORGE_DUMP_TIERS", "") not in ("", "0"):
+    # (2026-11-27) or a file "dump_tiers" in the work folder: the lab app
+    # cannot take an environment switch, a file can be set for one set
+    if (os.environ.get("ECLIPSEFORGE_DUMP_TIERS", "") not in ("", "0")
+            or os.path.exists(os.path.join(wd, "dump_tiers"))):
         # lab diagnostics: the tiers as the cross-tier alignment receives them
         try:
             np.savez(os.path.join(wd, "tiers_dump.npz"),
@@ -6889,11 +7426,46 @@ def run(folder, progress: Progress, crop_pc=1600, denoise="off",
     # is a part of the inner corona and moves with exposure -- 197 px of spread
     # across this bracket, on tiers genuinely 22 px apart. Pre-centring on that
     # injected the error it was meant to remove and took the residual to 20 px.
+    # EACH TIER'S LIMB FIT SEEDED ON ITS OWN DISC WHEN IT SITS ELSEWHERE
+    # (2026-11-27). The per-tier fits were all seeded with the middle tier's
+    # Moon, in each tier's own frame. On an untracked wide-field set (120 mm)
+    # the tiers' own frames lie far apart: the reference frames of the three
+    # tiers put the Moon about 400 px (full-res) apart, three Moon radii, so
+    # the fit started outside the other tiers' Moons and landed on something
+    # else (1/60 s 20 px, 1 s 54 px against 133 px and 129-132 px in every
+    # single frame), and the run stopped as "mixed scenes". The half-level fit
+    # tolerates a seed up to about 0.8 R off (find_disc's note). Now each
+    # tier's own disc is found as the middle tier's was; it replaces the seed
+    # only when it lies more than half a radius from it, so tiers that sit
+    # together (every tracked set) keep exactly the seed they had.
+    _own_disc = {}
+
+    def _tier_seed(s_, cy0, cx0):
+        if s_ == mid:
+            return cy0, cx0
+        if s_ not in _own_disc:
+            try:
+                _own_disc[s_] = find_disc(stacks_half[s_])
+            except Exception:
+                _own_disc[s_] = None
+        d_ = _own_disc[s_]
+        if d_ is None or abs(d_[2] - _Rseed) > 0.15 * _Rseed:
+            return cy0, cx0
+        if np.hypot(d_[0] - cy0, d_[1] - cx0) > 0.5 * _Rseed:
+            return float(d_[0]), float(d_[1])
+        return cy0, cx0
+
+    _seeded_own = [s_ for s_ in secs if _tier_seed(s_, cym, cxm) != (cym, cxm)]
+    if _seeded_own:
+        progress.log("limb fit seeded on the tier's own disc (more than half a Moon radius from the "
+                     f"{_exp_name(mid)} tier's): " + ", ".join(
+                         f"{_exp_name(s_)} {2 * np.hypot(_own_disc[s_][0] - cym, _own_disc[s_][1] - cxm):.0f} px"
+                         for s_ in _seeded_own), None)
     _tc = {}
     _tcm = {}
     for _s in secs:
         try:
-            _f = fit_limb_rays(stacks_half[_s], cym, cxm,
+            _f = fit_limb_rays(stacks_half[_s], *_tier_seed(_s, cym, cxm),
                                _Rseed, decim=1)
         except Exception:
             _f = None
@@ -7518,7 +8090,7 @@ def run(folder, progress: Progress, crop_pc=1600, denoise="off",
             for _tier in _cand:
                 for _frac in (1.0, 0.7, 1.4, 2.0):
                     try:
-                        _t = fit_limb_rays(stacks_half[_tier], cym, cxm,
+                        _t = fit_limb_rays(stacks_half[_tier], *_tier_seed(_tier, cym, cxm),
                                            _frac * _sd, decim=1)
                     except Exception:
                         _t = None
@@ -7810,6 +8382,45 @@ def run(folder, progress: Progress, crop_pc=1600, denoise="off",
         res = 0.0
     progress.log(f"alignment network residual max {res:.2f}px (half-res)", 0.5)
     stats["align_residual"] = res
+    # THE EXPOSURES LAID ON EACH OTHER ONCE MORE, ON THE CORONA (2026-11-27).
+    # Measured on the tier stacks of a 120 mm untracked set whose links had
+    # failed (residual 2.66 px above): the 1 s stack lay 5.8 px (full-res)
+    # off the 1/8 s stack, the corona's match 0.70 as placed and 0.98 moved
+    # there; the exposures then differed by up to 16 % round the Moon where
+    # one takes over, 3.5 % re-aligned. Each exposure is compared with its
+    # neighbour toward the middle one (_corona_polish) and moved only when the
+    # corona fits clearly better at least 1.5 px (half-res) away: a set whose
+    # exposures already lie on each other is not touched.
+    # ECLIPSEFORGE_NO_POLISH=1 switches it off.
+    if not _sub and len(secs) >= 2 and os.environ.get("ECLIPSEFORGE_NO_POLISH", "") in ("", "0"):
+        try:
+            _mi = secs.index(mid)
+            _pol, _poor = {}, []
+            for _i in list(range(_mi + 1, len(secs))) + list(range(_mi - 1, -1, -1)):
+                _r = _i - 1 if _i > _mi else _i + 1
+                _si, _sr = secs[_i], secs[_r]
+                _d0 = (abs_shift[_si][0] - abs_shift[_sr][0], abs_shift[_si][1] - abs_shift[_sr][1])
+                _q = _corona_polish(stacks_half[_sr], sat_half[_sr], stacks_half[_si], sat_half[_si],
+                                    cym - abs_shift[_sr][0], cxm - abs_shift[_sr][1], _Rseed, _d0)
+                if _q is None:
+                    continue
+                _mv = float(np.hypot(_q["dy"], _q["dx"]))
+                if (not _q["border"] and _mv >= 1.5 and _q["c1"] - _q["c0"] >= 0.03 and _q["c1"] >= 0.4):
+                    abs_shift[_si] = (abs_shift[_si][0] + _q["dy"], abs_shift[_si][1] + _q["dx"])
+                    _pol[_si] = {"dy": round(_q["dy"], 2), "dx": round(_q["dx"], 2),
+                                 "match": [round(_q["c0"], 3), round(_q["c1"], 3)]}
+                elif max(_q["c0"], _q["c1"]) < 0.3 and res > 1.5:
+                    _poor.append((_sr, _si, max(_q["c0"], _q["c1"])))
+            if _pol:
+                stats["align_polish"] = {("%g" % k): v for k, v in _pol.items()}
+                progress.log("exposures re-aligned on the corona: " + ", ".join(
+                    f"{_exp_name(k)} by {2 * np.hypot(v['dy'], v['dx']):.1f} px "
+                    f"(match {v['match'][0]:.2f} -> {v['match'][1]:.2f})" for k, v in _pol.items()), None)
+            for _a, _b, _c in _poor:
+                progress.log(f"[warn] the {_exp_name(_a)} and {_exp_name(_b)} exposures match poorly on the "
+                             f"corona ({_c:.2f}): they may not lie on each other", None)
+        except Exception as _e:
+            progress.log(f"[warn] corona re-alignment skipped ({_e})", None)
     # HDR PER BRACKET (2026-10-16): a bracket's own merge goes straight into
     # the main run's frame, so its HDR needs no second resample. The tiers keep
     # this bracket's own placement relative to each other (the network above)
@@ -7909,6 +8520,32 @@ def run(folder, progress: Progress, crop_pc=1600, denoise="off",
         progress.log("[warn] ring sampling unregistered: alignment shifts failed "
                      "their consistency check", None)
 
+    # TIERS COMPARED WHERE THEY OVERLAP ON THE SKY (2026-11-27). The links
+    # below divide one tier stack by another pixel by pixel, each in its own
+    # frame. That holds while the tiers sit together (a tracked mount: 22 px
+    # apart on the reference set, a small fraction of the Moon). On an
+    # untracked 120 mm set the tiers lie about 210 half-res px apart, three
+    # Moon radii: the links compared different parts of the sky and read
+    # 0.839 and 0.870 of the exposure ratio, the network disagreed with
+    # itself by 10 %, the linear-fit chain set the shortest tier 21 % too
+    # bright, and the hand-overs between exposures printed two rings round
+    # the Moon (with either merge weight). Measured on that run's own tier
+    # stacks, placed by their alignment shifts: 1.011 and 0.941, and the
+    # two-step link 0.946 agrees with their product (0.951). When the tiers
+    # lie more than 0.15 Moon radii apart, each pair is now compared with the
+    # second tier moved onto the first; tiers that sit together are compared
+    # exactly as before.
+    _link_shift = None
+    try:
+        _lsd = max(float(np.hypot(_reg_shift[a_][0] - _reg_shift[b_][0], _reg_shift[a_][1] - _reg_shift[b_][1]))
+                   for a_ in secs for b_ in secs)
+        if _lsd > 0.15 * float(_Rseed):
+            _link_shift = {s_: (float(_reg_shift[s_][0]), float(_reg_shift[s_][1])) for s_ in secs}
+            progress.log(f"photometric links measured with the tiers placed on each other "
+                         f"(up to {2 * _lsd:.0f} px apart, full-res)", None)
+    except Exception:
+        _link_shift = None
+
     # --- photometric calibration ---
     cal = {mid: 1.0}
     logf = np.zeros(n)
@@ -7929,7 +8566,14 @@ def run(folder, progress: Progress, crop_pc=1600, denoise="off",
         """
         a = stacks_half[secs[i]] / secs[i]
         b = stacks_half[secs[j]] / secs[j]
-        m = ~ndimage.binary_dilation(sat_half[secs[j]], iterations=6)
+        _sj = sat_half[secs[j]]
+        if _link_shift:
+            # tier j moved onto tier i (see _link_shift above)
+            _d = (_link_shift[secs[j]][0] - _link_shift[secs[i]][0],
+                  _link_shift[secs[j]][1] - _link_shift[secs[i]][1])
+            b = ndimage.shift(b, _d, order=1, mode="nearest")
+            _sj = ndimage.shift(_sj.astype(np.float32), _d, order=0, mode="nearest") > 0.5
+        m = ~ndimage.binary_dilation(_sj, iterations=6)
 
         # Compare the two tiers only where BOTH of them actually detected
         # something, judged against each tier's own sky noise.
@@ -8161,22 +8805,22 @@ def run(folder, progress: Progress, crop_pc=1600, denoise="off",
 
     # --- The per-channel linear-fit chain, when selected ---
     # Computed HERE, after cal[] and the shared pedestal, because it replaces
-    # both and the log should be able to say by how much. See _hill_chain.
-    _hillK = _hillQ = None
+    # both and the log should be able to say by how much. See _linfit_chain.
+    _lfK = _lfQ = None
     # The marker file's preferred name says what it DOES; the old one is still
     # honoured so a folder set up before 0.22.75 keeps working.
-    _hill_on = _photometry_requested(folder, photometry)
-    if _hill_on:
+    _pconv_on = _photometry_requested(folder, photometry)
+    if _pconv_on:
         try:
-            _hillK, _hillQ = _hill_chain(stacks_bayer, sat_half, secs,
+            _lfK, _lfQ = _linfit_chain(stacks_bayer, sat_half, secs,
                                          _links_good, cal,
                                          float(color_info["sat_level"]),
-                                         pedestal, progress, stats)
+                                         pedestal, progress, stats, shifts=_link_shift)
         except Exception as _e:
-            _hillK = _hillQ = None
+            _lfK = _lfQ = None
             progress.log(f"[warn] per-channel linear-fit photometry failed ({_e}), "
                          f"scalar chain used", None)
-    if _hillK is not None:
+    if _lfK is not None:
         # Everything downstream that works on LUMINANCE -- the feather trial,
         # the per-tier radial check, the LDIC fit, the tier TIFF export -- takes
         # its scale from cal[] and its offset from `pedestal`. Rather than
@@ -8185,10 +8829,10 @@ def run(folder, progress: Progress, crop_pc=1600, denoise="off",
         # the colour spread the fit found (measured at ~1% on the reference
         # bracket). The MERGE, which makes the picture, uses the full
         # per-channel form below.
-        stats["photometry_mode"] = "hill"
+        stats["photometry_mode"] = "linfit"
         _cal_scalar = dict(cal)
         for s in secs:
-            _kb = float(np.mean(_hillK[s]))
+            _kb = float(np.mean(_lfK[s]))
             if np.isfinite(_kb) and _kb > 1e-9:
                 cal[s] = 1.0 / _kb
         # The shared pedestal STAYS. It was already removed before the pairwise
@@ -8465,7 +9109,7 @@ def run(folder, progress: Progress, crop_pc=1600, denoise="off",
     # The whole pipeline assumes signal proportional to exposure time. That is
     # true of a raw file and false of anything a raw developer has exported,
     # because a developer applies a tone curve. Inverting sRGB on load (see
-    # TiffFrame) undoes the *encoding*; it does not undo Adobe's base curve, and
+    # TiffFrame) undoes the *encoding*; it does not undo the developer's base curve, and
     # nothing can, because that curve is neither published nor invertible from
     # the file.
     #
@@ -8550,6 +9194,152 @@ def run(folder, progress: Progress, crop_pc=1600, denoise="off",
     if bad:
         progress.log("[warn] tiers disagree photometrically beyond exposure ratio ("
                      + ", ".join(bad) + "): merge unreliable", None)
+    # WRONG EXPOSURE DATA STOP THE RUN (2026-11-25). A FITS set whose
+    # exposure times were group labels set by hand (steps of exactly x1.5)
+    # came out with tiers x4.9 and x6.1 off their labels; the run warned and
+    # went on, and the picture showed arcs where the exposures join. Grouped
+    # by shutter speed, the times ARE the brightness ladder: when they are
+    # this far off, no merge from them is sound. Every set with honest times
+    # measured so far stays within x0.80-x1.69, far inside 0.25-4. The other
+    # tier modes do not use the times as the ladder and are not stopped.
+    if bad and str(tier_mode or "exposure").strip().lower() == "exposure":
+        _worst = max((s for s in secs if not 0.25 < cal[s] < 4.0), key=lambda s: abs(np.log(cal[s])))
+        raise RunStopped(
+            "Stopped: the exposure data do not match what the frames recorded. The "
+            f"{_exp_name(_worst)} tier is x{cal[_worst]:.1f} "
+            f"{'brighter' if cal[_worst] > 1 else 'darker'} than its exposure time says"
+            + (" (" + ", ".join(f"{_exp_name(s)} x{cal[s]:.1f}" for s in secs if not 0.25 < cal[s] < 4.0)
+               + ")" if len(bad) > 1 else "")
+            + ". This happens when exposure times are missing or were set by hand, for example as "
+            "group labels in FITS headers. Merged with these times, the exposures join at the wrong "
+            "brightness and print rings where they meet. Set Tiers to \"By measured brightness\" in "
+            "2 Processing and start again.",
+            fix={"id": "tierMode", "value": "measured",
+                 "label": "Set Tiers to By measured brightness and start again"})
+
+    # --- FRAME ROTATION ACROSS TIERS (2026-11-25, see rotation.py) ---
+    # Each tier now lies as its reference frame lay. Neighbouring tiers (one
+    # and two steps apart in exposure) are measured against each other on the
+    # corona, in the aligned frame; with the turns measured inside the tiers
+    # they give one rate through the clock times. Applied, as a turn of each
+    # tier about the Sun folded into its placement (_uq), only when
+    # rotation.decide() says it is there.
+    _tier_rot = {}
+    _rot_C = None
+    # one exposure turned while the others do not: refused, and the stack made again without it
+    if _rot_on and not _sub and len(secs) >= 2:
+        _bad = [b_ for b_ in _rotm.contradicted(_rot_intra) if not any(abs(float(b_[0]) - v_) < 1e-9 for v_ in _rot_veto)]
+        if _bad:
+            try:
+                with open(_rot_vf, "w") as _f:
+                    json.dump({"tiers": sorted({float(b_[0]) for b_ in _bad} | _rot_veto),
+                               "why": [dict(exposure=float(b_[0]), rate=round(b_[1], 4), others=round(b_[2], 4),
+                                            errors_apart=round(b_[3], 1)) for b_ in _bad]}, _f)
+            except OSError as _e:
+                progress.log(f"[warn] frame rotation: the refusal could not be written ({_e}); the turn stays", None)
+                _bad = []
+            for b_ in _bad:
+                progress.log(f"[warn] {_exp_name(b_[0])}: frames turn {b_[1]:+.3f} deg/min, the other exposures "
+                             f"{b_[2]:+.3f} ({b_[3]:.0f} errors apart): a real turn is the camera's, so this one "
+                             f"is refused; the stack is made again without it", None)
+            if _bad:
+                raise RotationRerun()
+    if _rot_on and len(secs) >= 2:
+        try:
+            _Cy, _Cx = cym + abs_shift[mid][0], cxm + abs_shift[mid][1]
+            _Rr = float(_Rseed)
+            _rb = int(3.2 * _Rr) + 8
+            _Y0, _X0 = int(_Cy) - _rb, int(_Cx) - _rb
+            _bh = _bw = 2 * _rb
+
+            def _rbox(s_):
+                ay_, ax_ = abs_shift[s_]
+                iy_, ix_ = int(np.floor(ay_)), int(np.floor(ax_))
+                ys_, xs_ = _Y0 - iy_ - 1, _X0 - ix_ - 1
+                src = np.zeros((_bh + 2, _bw + 2), np.float32)
+                ssat = np.ones((_bh + 2, _bw + 2), np.float32)
+                Hs, Ws = stacks_half[s_].shape
+                ya, yb = max(ys_, 0), min(ys_ + _bh + 2, Hs)
+                xa, xb = max(xs_, 0), min(xs_ + _bw + 2, Ws)
+                if yb > ya and xb > xa:
+                    src[ya - ys_:yb - ys_, xa - xs_:xb - xs_] = stacks_half[s_][ya:yb, xa:xb]
+                    ssat[ya - ys_:yb - ys_, xa - xs_:xb - xs_] = sat_half[s_][ya:yb, xa:xb]
+                f_ = (ay_ - iy_, ax_ - ix_)
+                im = ndimage.shift(src, f_, order=3, mode="nearest")[1:1 + _bh, 1:1 + _bw]
+                st = ndimage.shift(ssat, f_, order=0, mode="nearest")[1:1 + _bh, 1:1 + _bw] > 0.5
+                return im, st
+
+            _tb = {s_: _rot_tbest.get(s_) for s_ in secs}
+            _rows_x = []
+            if all(v is not None for v in _tb.values()):
+                _cb = (_Cy - _Y0, _Cx - _X0)
+                _box = {}
+                for s_ in secs:
+                    im, st = _rbox(s_)
+                    _box[s_] = (im, _rotm.valid_mask(im, st, _cb[0], _cb[1], _Rr)[0])
+                _sx = sorted(secs)
+                for lag in (1, 2):
+                    for i_ in range(len(_sx) - lag):
+                        s1, s2 = _sx[i_], _sx[i_ + lag]
+                        _r = _rotm.measure(_box[s1][0], _box[s2][0], _box[s1][1], _box[s2][1],
+                                           _cb[0], _cb[1], _Rr)
+                        if _r is not None:
+                            _rows_x.append((_tb[s2] - _tb[s1], _r["theta"], _r["err"]))
+                del _box
+                _fitx = _rotm.fit_rate(_rot_rows + _rows_x)
+                _dtx = [_tb[s_] - _tb[mid] for s_ in secs]
+                _gox, _whyx = _rotm.decide(_fitx, _dtx, 2 * _Rr)
+                stats["rotation"] = {"rate_deg_min": (round(math.degrees(_fitx["rate"]) * 60, 4)
+                                                      if _fitx else None),
+                                     "err_deg_min": (round(math.degrees(_fitx["err"]) * 60, 4)
+                                                     if _fitx else None),
+                                     "pairs_within_tiers": len(_rot_rows),
+                                     "pairs_across_tiers": len(_rows_x),
+                                     "applied": bool(_gox), "why": _whyx,
+                                     "tiers_turned_within": sorted(f"{k_:g}" for k_, v_ in _rot_intra.items()
+                                                                   if v_.get("applied"))}
+                try:
+                    from . import observer as _obsr
+                    _sr = _obsr.load(folder)
+                    _aar = _obsr.sun_altaz(_sr) if _sr else None
+                    if _aar is not None and "lat" in _sr:
+                        stats["rotation"]["altaz_deg_min"] = round(abs(_rotm.altaz_rate(
+                            _sr["lat"], _aar[1], _aar[0])), 3)
+                except Exception:
+                    pass
+                _alt = stats["rotation"].get("altaz_deg_min")
+                progress.log(f"frame rotation across the tiers: {_whyx}"
+                             + (f" (an alt-az mount would turn {_alt:.2f} deg/min here)"
+                                if _alt is not None else "")
+                             + ("; each tier turned onto the middle one" if _gox else ""), None)
+                if _gox:
+                    _rot_C = (2.0 * _Cy, 2.0 * _Cx)            # full-res, merge frame
+                    _tier_rot = {s_: _fitx["rate"] * (_tb[s_] - _tb[mid]) for s_ in secs}
+                    stats["rotation"]["tiers_deg"] = {f"{s_:g}": round(math.degrees(v_), 4)
+                                                      for s_, v_ in _tier_rot.items()}
+            else:
+                stats["rotation"] = {"applied": False, "why": "no clock time on every tier"}
+        except Exception as _e:
+            progress.log(f"[warn] frame rotation across the tiers not measured ({_e})", None)
+            _tier_rot = {}
+
+    def _uq(s_):
+        """The placement of tier s_ beyond its shift: the refraction stretch
+        (_unsq) and the tier's turn about the Sun, as one matrix."""
+        th_ = _tier_rot.get(s_)
+        if not th_:
+            return _unsq
+        Mr = _rotm.matrix(th_)
+        if _unsq is None:
+            return {"S": Mr.tolist(), "C": list(_rot_C), "ratio": 1.0, "phi_short_deg": 0.0}
+        Su = np.asarray(_unsq["S"], float)
+        Cu = np.asarray(_unsq["C"], float)
+        t_ = (np.eye(2) - np.linalg.inv(Mr)) @ (Cu - np.asarray(_rot_C, float))
+        return dict(_unsq, S=(Su @ Mr).tolist(), t=[float(t_[0]), float(t_[1])])
+
+    def _rot_edge(s_, dmax):
+        """How far the tier's turn moves a point dmax px from the Sun."""
+        return abs(_tier_rot.get(s_) or 0.0) * float(dmax)
 
     # --- per-tier lunar limb, in the ALIGNED frame ---
     # The corona alignment puts the Sun in register; the Moon is a different
@@ -8559,11 +9349,12 @@ def run(folder, progress: Progress, crop_pc=1600, denoise="off",
     tier_moon = {}
     _one_moon = None    # ONE MOON FOR A SINGLE PASS (see _one_moon_target)
     Rms = []
+    _Rms_s = []         # the tier of each entry in Rms
     _oval_profs = []
     _unsq = None
     for s in secs:
         try:
-            f = fit_limb_rays(stacks_half[s], _cym_seed, _cxm_seed,
+            f = fit_limb_rays(stacks_half[s], *_tier_seed(s, _cym_seed, _cxm_seed),
                               _Rseed, decim=1)
         except Exception:
             f = None
@@ -8577,15 +9368,47 @@ def run(folder, progress: Progress, crop_pc=1600, denoise="off",
         # long tier with a short tier's radius would shave real corona.
         tier_moon[s] = ((f[0] + ady) * 2.0, (f[1] + adx) * 2.0, f[2] * 2.0)
         Rms.append(f[2] * 2.0)
+        _Rms_s.append(s)
         if len(f) > 6 and f[6] is not None and len(f[6]) == 720:
             _oval_profs.append(np.asarray(f[6], float) * 2.0)     # full-res px
-    Rmoon = float(np.median(Rms)) if len(Rms) >= 3 else None
+    if Rms:
+        progress.log("lunar radius per tier: " + ", ".join(
+            f"{_exp_name(s_)} {r_:.0f}px" for s_, r_ in zip(_Rms_s, Rms)), None)
+    # ONE TIER'S LIMB FIT OFF, NOT MIXED SCENES (2026-11-27). A wide-field set
+    # (120 mm, one camera and lens in every frame, each frame's own Moon
+    # 129-132 px) stopped here as "Moons of different sizes (20-133 px)": one
+    # tier stack's limb fit had landed on something else. When the tiers
+    # disagree, each is first compared with the disc measured once on the
+    # middle tier (find_disc, a different method); a tier off by more than
+    # 15 % from it is dropped from the lunar masking like a tier whose fit
+    # failed, named in the log, and the run goes on with the others when at
+    # least two remain and agree. Only when that does not settle it is the
+    # run stopped, with each tier's radius in the message.
+    if len(Rms) >= 3 and _dm is not None:
+        _sp0 = float(np.percentile(Rms, 90) - np.percentile(Rms, 10))
+        if _sp0 > 0.15 * float(np.median(Rms)):
+            _Rref = 2.0 * float(_Rseed)
+            _off = [i for i, r_ in enumerate(Rms) if abs(r_ - _Rref) > 0.15 * _Rref]
+            _keep = [i for i in range(len(Rms)) if i not in _off]
+            _Rk = [Rms[i] for i in _keep]
+            if _off and len(_keep) >= 2 and (max(_Rk) - min(_Rk)) <= 0.15 * float(np.median(_Rk)):
+                for i in _off:
+                    tier_moon.pop(_Rms_s[i], None)
+                progress.log("[warn] lunar radius of " + ", ".join(
+                    f"the {_exp_name(_Rms_s[i])} tier ({Rms[i]:.0f}px)" for i in _off)
+                    + f" far from the disc measured on the {_exp_name(mid)} tier ({_Rref:.0f}px) and from the "
+                    f"other tiers: that tier's limb fit is left out of the lunar masking", None)
+                Rms = _Rk
+                _Rms_s = [_Rms_s[i] for i in _keep]
+                stats["R_tier_fit_dropped"] = len(_off)
+    Rmoon = (float(np.median(Rms)) if len(Rms) >= 3
+             else (float(np.median(Rms)) if len(Rms) >= 2 and stats.get("R_tier_fit_dropped") else None))
     # Rmoon doubles as the moon-mask enable flag and is cleared below whenever
     # the mask is rejected -- which is the routine outcome. Keep the MEASURED
     # radius separately, or anything that only wants the plate scale silently
     # falls back to the reference set's 620px.
     R_measured = Rmoon
-    if len(Rms) >= 3:
+    if Rmoon is not None:
         # the tiers' own view of the lunar radius, used later to sanity-check
         # the merged fit
         stats["R_consensus"] = float(np.median(Rms))
@@ -8598,9 +9421,11 @@ def run(folder, progress: Progress, crop_pc=1600, denoise="off",
             progress.log(f"[warn] tiers disagree on the lunar radius "
                          f"({min(Rms):.0f}-{max(Rms):.0f} px): possibly mixed scenes", None)
             raise RunStopped(
-                f"Stopped: the exposures show Moons of different sizes ({min(Rms):.0f}-{max(Rms):.0f} "
-                f"px radius). Frames from another focal length, camera or shoot are probably in the "
-                f"folder. Switch them off in 1 Images (Frames), then start again.")
+                f"Stopped: the exposure tiers show Moons of different sizes ("
+                + ", ".join(f"{_exp_name(s_)}: {r_:.0f} px" for s_, r_ in zip(_Rms_s, Rms))
+                + " radius). Frames from another focal length, camera or shoot may be in the folder: "
+                f"check the frames of the odd tier in 1 Images (Frames), switch off the ones that do "
+                f"not belong, then start again.")
         else:
             progress.log(f"lunar radius consensus across tiers: "
                          f"{stats['R_consensus']:.0f}px (spread {_sp:.0f}px)", None)
@@ -8739,6 +9564,14 @@ def run(folder, progress: Progress, crop_pc=1600, denoise="off",
                 rate_r=_rate_r)
             _mtrack_line = tinfo.pop("_line", None)
             stats["moon_track"] = tinfo
+            # ONE ZERO FOR THE REPORT (2026-12-01): the track's times count from the
+            # earliest tier's mean time; "zero_from_first_s" says where that lies
+            # from the first stacked frame (shot_first), the zero every reader uses
+            try:
+                if _tt_zero is not None and stats.get("shot_first") and _epoch(stats["shot_first"]) is not None:
+                    stats["moon_track"]["zero_from_first_s"] = round(float(_tt_zero - _epoch(stats["shot_first"])), 3)
+            except Exception:
+                pass
             # per-tier Moon centres as measured (before the line fit), kept so an
             # exposure-dependent offset can be checked against the track (2026-10-17)
             try:
@@ -8823,11 +9656,12 @@ def run(folder, progress: Progress, crop_pc=1600, denoise="off",
         if Rmoon is None or s not in tier_moon:
             return None
         cyt, cxt, Rt = tier_moon[s]
-        if _unsq is not None:
+        if _uq(s) is not None:
             # the weight lives in the merge frame, which is stretched round:
             # the tier's oval disc becomes a circle of the long-axis radius
-            cyt, cxt = _unsq_point((cyt, cxt), _unsq)
-            Rt = Rt * (1.0 + 0.5 * (_unsq["ratio"] - 1.0))
+            # (and turned with the tier, when it is turned)
+            cyt, cxt = _unsq_point((cyt, cxt), _uq(s))
+            Rt = Rt * (1.0 + 0.5 * (_uq(s)["ratio"] - 1.0))
         dt = np.sqrt((_yv - cyt)[:, None] ** 2 + (_xv - cxt)[None, :] ** 2)
         own = np.clip((dt - (Rt - 1.0)) / 4.0, 0.0, 1.0)
         if _one_moon is not None:
@@ -8865,6 +9699,10 @@ def run(folder, progress: Progress, crop_pc=1600, denoise="off",
         # is replicated edge, not data
         _ex = (_unsq["ratio"] - 1.0) * float(np.hypot(max(_unsq["C"][0], H2 - _unsq["C"][0]),
                                                       max(_unsq["C"][1], W2 - _unsq["C"][1])))
+        _t, _b, _l, _r = _t + _ex, _b + _ex, _l + _ex, _r + _ex
+    if _tier_rot:
+        _ex = max(_rot_edge(_s, np.hypot(max(_rot_C[0], H2 - _rot_C[0]), max(_rot_C[1], W2 - _rot_C[1])))
+                  for _s in secs)
         _t, _b, _l, _r = _t + _ex, _b + _ex, _l + _ex, _r + _ex
     _t, _b = int(np.ceil(_t)), int(np.ceil(_b))
     _l, _r = int(np.ceil(_l)), int(np.ceil(_r))
@@ -8997,6 +9835,9 @@ def run(folder, progress: Progress, crop_pc=1600, denoise="off",
         _unsq = _sub["ref"].get("unsq")
     acc = np.zeros((H2, W2, 3), np.float32)
     wsum = np.zeros((H2, W2), np.float32)
+    # the noise map: each tier's (A - B) through the same steps and weights
+    accN = (np.zeros((H2, W2, 3), np.float32)
+            if (_halfstack and not _sub and any(v is not None for v in noise_bayer.values())) else None)
     # the merge's own photon noise, propagated through the weights (see the
     # note where merge_noise.npy is written)
     vacc = np.zeros((H2, W2), np.float32)
@@ -9014,7 +9855,7 @@ def run(folder, progress: Progress, crop_pc=1600, denoise="off",
     def _prep_tier(s_):
         ady_, adx_ = abs_shift[s_]
         return _cp_shift(_demosaic(stacks_bayer[s_], demosaic_method), _cp,
-                         2 * ady_, 2 * adx_, unsq=_unsq)
+                         2 * ady_, 2 * adx_, unsq=_uq(s_))
     from .parallel import Prefetch as _Prefetch
     _pf = _Prefetch(_prep_tier, secs)
     for k, s in enumerate(secs):
@@ -9071,7 +9912,7 @@ def run(folder, progress: Progress, crop_pc=1600, denoise="off",
         # domain, but worth writing down: the one dataset here that carries a
         # master flat is also the one whose fitted pedestal is consistent with
         # zero, so this has never been exercised on data that needs it.
-        if _hillK is not None:
+        if _lfK is not None:
             # The published per-channel affine, in the raw channel domain and before
             # white balance -- the same place the shared pedestal came off, and
             # for the same reason: this is where a black-level residual is one
@@ -9090,8 +9931,8 @@ def run(folder, progress: Progress, crop_pc=1600, denoise="off",
                 # out of the demosaic as the same constant per channel.
                 rgb -= ped_channel[None, None, :]
             rgb /= np.float32(s)
-            rgb *= _hillK[s][None, None, :]     # then the per-pair transform
-            rgb += _hillQ[s][None, None, :]
+            rgb *= _lfK[s][None, None, :]     # then the per-pair transform
+            rgb += _lfQ[s][None, None, :]
             rgb *= wb[None, None, :]
             rgb = (rgb.reshape(-1, 3) @ cam2rgb.T).reshape(H2, W2, 3)
         else:
@@ -9266,8 +10107,8 @@ def run(folder, progress: Progress, crop_pc=1600, denoise="off",
         _lo = _MERGE_FLOOR * sat_level
         if _lo > 0:
             wsat *= 0.5 * (1.0 + np.tanh((cmax - _lo) / (0.5 * _lo)))
-        wsat = _place(wsat, ady, adx, order=1, mode="nearest", cval=0, unsq=_unsq)
-        _valid = _place(_valid, ady, adx, order=1, mode="nearest", cval=0, unsq=_unsq)
+        wsat = _place(wsat, ady, adx, order=1, mode="nearest", cval=0, unsq=_uq(s))
+        _valid = _place(_valid, ady, adx, order=1, mode="nearest", cval=0, unsq=_uq(s))
         # s**alpha, not s: alpha is 1.0 unless the trial above measured that
         # tilting toward the shorter, sharper tiers buys limb detail without
         # costing the outer field. See _pick_weight_alpha.
@@ -9340,9 +10181,25 @@ def run(folder, progress: Progress, crop_pc=1600, denoise="off",
                              len(tiers[s]), tier_linear, progress)
         acc += w[:, :, None] * rgb
         wsum += w
+        if accN is not None and noise_bayer.get(s) is not None:
+            # the same linear steps as the tier itself; offsets (pedestal,
+            # the per-channel q) cancel in a difference and are left out
+            _rn = _cp_shift(_demosaic(noise_bayer[s].astype(np.float32), demosaic_method), _cp,
+                            ady, adx, unsq=_uq(s))
+            if _lfK is not None:
+                _rn /= np.float32(s)
+                _rn *= _lfK[s][None, None, :]
+                _rn *= wb[None, None, :]
+                _rn = (_rn.reshape(-1, 3) @ cam2rgb.T).reshape(H2, W2, 3)
+            else:
+                _rn *= wb[None, None, :]
+                _rn = (_rn.reshape(-1, 3) @ cam2rgb.T).reshape(H2, W2, 3)
+                _rn /= np.float32(s * cal[s])
+            accN += w[:, :, None] * _rn
+            del _rn
         # var(x) of a tier's rate x = ADU * rpa is x * rpa / (gain * n): photon
         # noise in ADU, scaled to rate units; the gain is calibrated later
-        _rpa = (float(np.mean(_hillK[s])) / s) if _hillK is not None else 1.0 / (s * cal[s])
+        _rpa = (float(np.mean(_lfK[s])) / s) if _lfK is not None else 1.0 / (s * cal[s])
         _nfr = max(int(quality.get(s, {}).get("n_stacked", len(tiers[s]))), 1)
         _lt = np.clip(0.2126 * rgb[:, :, 0] + 0.7152 * rgb[:, :, 1] + 0.0722 * rgb[:, :, 2], 0, None)
         vacc += (w * w) * _lt * np.float32(_rpa / _nfr)
@@ -9404,6 +10261,32 @@ def run(folder, progress: Progress, crop_pc=1600, denoise="off",
             f"[odd] {_nfill} px saturated in every tier (shortest "
             f"{_exp_name(secs[0])}): filled from that tier, lower bound only", None)
     hdr = acc / np.maximum(wsum[:, :, None], 1e-9)
+    if accN is not None:
+        try:
+            _nz = accN / np.maximum(wsum[:, :, None], 1e-9)
+            if _nowt is not None:
+                _nz[_nowt] = 0.0
+            if crop_origin != (0, 0) or (_kh, _kw) != (H2, W2):
+                _nz = _nz[crop_origin[0]:crop_origin[0] + _kh, crop_origin[1]:crop_origin[1] + _kw]
+            np.save(os.path.join(wd, "noise_lum.npy"),
+                    (0.2126 * _nz[:, :, 0] + 0.7152 * _nz[:, :, 1] + 0.0722 * _nz[:, :, 2]).astype(np.float32))
+            _nsc = float(np.std(_nz[::7, ::7])) or 1.0
+            np.save(os.path.join(wd, "noise_rgb.npy"), (_nz / np.float32(_nsc)).astype(np.float16))
+            json.dump({"rgb_scale": _nsc,
+                       "tiers": {f"{x:g}": (quality.get(x, {}).get("noise_halves")) for x in secs},
+                       "without": [f"{x:g}" for x in secs if noise_bayer.get(x) is None]},
+                      open(os.path.join(wd, "noise_tiers.json"), "w"), indent=1)
+            _wo = [x for x in secs if noise_bayer.get(x) is None]
+            progress.log("noise map: half-stacks merged" + (
+                f"; {len(_wo)} exposure(s) of one frame carry no measurement ("
+                + ", ".join(_exp_name(x) for x in _wo) + ")" if _wo else ""), None)
+            del _nz
+        except Exception as _e:
+            progress.log(f"[warn] noise map not written ({_e})", None)
+        accN = None
+    elif _halfstack and not _sub:
+        progress.log("noise map: no exposure has two frames or more; nothing to measure", None)
+    noise_bayer = {}
     if _sub:
         del acc, vacc
         return {"hdr": hdr, "wsum": wsum, "crop": (tuple(crop_origin), _kh, _kw),
@@ -9509,12 +10392,12 @@ def run(folder, progress: Progress, crop_pc=1600, denoise="off",
         ady, adx = abs_shift[s]; ady, adx = 2 * ady, 2 * adx
         # same interpolation as the merge, or the exported tiers are a softer
         # picture than the composite they are supposed to explain
-        lt = _place(lt / (s * cal[s]), ady, adx, order=3, mode="nearest", unsq=_unsq)
+        lt = _place(lt / (s * cal[s]), ady, adx, order=3, mode="nearest", unsq=_uq(s))
         wsat = 0.5 * (1.0 + np.tanh((0.82 * sat_level - cmax) / (0.08 * sat_level)))
         _lvalid = (cmax <= 0.97 * sat_level).astype(np.float32)
         del cmax
-        wsat = _place(wsat, ady, adx, order=1, mode="nearest", cval=0, unsq=_unsq)
-        _lvalid = _place(_lvalid, ady, adx, order=1, mode="nearest", cval=0, unsq=_unsq)
+        wsat = _place(wsat, ady, adx, order=1, mode="nearest", cval=0, unsq=_uq(s))
+        _lvalid = _place(_lvalid, ady, adx, order=1, mode="nearest", cval=0, unsq=_uq(s))
         # same leak as the main merge, milder because this wsat has no hard
         # zero -- its tanh is already ~0.01 at saturation -- but a blown tier
         # still has no business contributing here either
@@ -9649,8 +10532,8 @@ def run(folder, progress: Progress, crop_pc=1600, denoise="off",
     # 50% crossing sat outside the real limb, and R came back too big.
     #
     # That matters far beyond the mask. R and the limb profile set the radial
-    # profile MGN divides out, FNRGF's rings, the deband, and the Pellett
-    # geometry. Build them on a circle 14 px too large and every one of them
+    # profile MGN divides out, FNRGF's rings, the deband, and the tangential
+    # filter's geometry. Build them on a circle 14 px too large and every one of them
     # prints concentric arcs -- which is exactly the ringing reported in MGN,
     # FNRGF and NAFE at once. One wrong circle, three layers showing it.
     #
@@ -9962,7 +10845,7 @@ def run(folder, progress: Progress, crop_pc=1600, denoise="off",
         lt = (0.2126 * rgb[:, :, 0] + 0.7152 * rgb[:, :, 1] + 0.0722 * rgb[:, :, 2])
         del rgb
         ady, adx = abs_shift[s]; ady, adx = 2 * ady, 2 * adx
-        lt = _place(lt / (s * cal[s]), ady, adx, order=1, mode="nearest", unsq=_unsq)
+        lt = _place(lt / (s * cal[s]), ady, adx, order=1, mode="nearest", unsq=_uq(s))
         accn = lt * s if accn is None else accn + lt * s
         wtot += s
         del lt
@@ -9999,7 +10882,7 @@ def run(folder, progress: Progress, crop_pc=1600, denoise="off",
     rgb /= np.float32(s * cal[s])
     ady, adx = abs_shift[s]; ady, adx = 2 * ady, 2 * adx
     for c in range(3):
-        rgb[:, :, c] = _place(rgb[:, :, c], ady, adx, order=1, mode="nearest", unsq=_unsq)
+        rgb[:, :, c] = _place(rgb[:, :, c], ady, adx, order=1, mode="nearest", unsq=_uq(s))
     # crop FIRST, then bin: the gate is upsampled x2 and laid over the cropped
     # composite, so an uncropped prominence stack paints every prominence
     # crop_origin px off the limb. crop_origin is even, so the half-res grid
@@ -10050,6 +10933,10 @@ def run(folder, progress: Progress, crop_pc=1600, denoise="off",
                 _dmax = float(max(np.hypot(y - _unsq["C"][0], x - _unsq["C"][1])
                                   for y in (by0 + oy, by1 + oy) for x in (bx0 + ox, bx1 + ox)))
                 pad += int(np.ceil((_unsq["ratio"] - 1.0) * _dmax)) + 2
+            if _tier_rot.get(s):
+                _dmr = float(max(np.hypot(y - _rot_C[0], x - _rot_C[1])
+                                 for y in (by0 + oy, by1 + oy) for x in (bx0 + ox, bx1 + ox)))
+                pad += int(np.ceil(_rot_edge(s, _dmr))) + 2
             Y0, Y1, X0, X1 = by0 + oy - pad, by1 + oy + pad, bx0 + ox - pad, bx1 + ox + pad
             Y0c, Y1c, X0c, X1c = max(Y0, 0), min(Y1, H2), max(X0, 0), min(X1, W2)
             rgb = _cp_apply(_demosaic(stacks_bayer[s], demosaic_method), _cp)
@@ -10065,9 +10952,9 @@ def run(folder, progress: Progress, crop_pc=1600, denoise="off",
             sub /= np.float32(s * cal[s])
             for c in range(3):
                 sub[:, :, c] = _place(sub[:, :, c], ady, adx, order=3, mode="nearest",
-                                      unsq=_unsq, origin=(Y0, X0))
+                                      unsq=_uq(s), origin=(Y0, X0))
             valid = _place((csub <= 0.9 * sat_level).astype(np.float32), ady, adx,
-                           order=1, mode="constant", cval=0, unsq=_unsq, origin=(Y0, X0))
+                           order=1, mode="constant", cval=0, unsq=_uq(s), origin=(Y0, X0))
             return sub[pad:-pad, pad:-pad], valid[pad:-pad, pad:-pad]
 
         if _pl.layer_mode():
@@ -10158,7 +11045,20 @@ def run(folder, progress: Progress, crop_pc=1600, denoise="off",
                                  partialconv=partialconv)
     if isinstance(lstats, dict):
         stats.update(lstats)
+    if _halfstack and os.path.exists(os.path.join(wd, "noise_lum.npy")):
+        try:
+            from . import noisemap as _nm
+            stats["noise_map"] = _nm.summarize(wd, progress)
+        except Exception as _e:
+            progress.log(f"[warn] noise map summary failed ({_e})", None)
+    else:
+        for _f in ("noise_lum.npy", "noise_rgb.npy", "noise_tiers.json", "noise_map.json"):
+            try:
+                os.remove(os.path.join(wd, _f))     # an old map does not belong to this run
+            except OSError:
+                pass
     json.dump({"export_tiers": bool(export_tiers),
+               "noise_map": bool(_halfstack),
                "tier_linear": bool(tier_linear),
                "inputs": input_fingerprint(folder),
                "short_inputs": short_fingerprint(folder),
@@ -10187,19 +11087,19 @@ def run(folder, progress: Progress, crop_pc=1600, denoise="off",
                "bracket_mode": str(bracket_mode or "tiers").lower(),
                # The photometric mode changes the merged data itself, so it
                # belongs in the cache key exactly as the merge weight does.
-               # Without it, dropping hill_photometry.txt into the folder and
+               # Without it, dropping linear_fit_photometry.txt into the folder and
                # pressing Start returns the previous merge and the setting
                # appears to do nothing -- the same trap the feather setting
                # fell into before 0.22.x.
                # the mode that was ASKED FOR, not the one that succeeded
                # (0.22.76). This recorded photometry_mode, which is set only
-               # when _hill_chain returns a usable fit; the server compares it
+               # when _linfit_chain returns a usable fit; the server compares it
                # against "is the marker file there". So after a fallback -- the
                # chain logs "using the scalar chain" and carries on -- opts said
-               # "scalar" while the server expected "hill", the keys never
+               # "scalar" while the server expected the fit, the keys never
                # matched again, and every Start re-stacked the whole folder with
                # nothing saying why. What was APPLIED is recorded separately.
-               "photometry": ("hill" if _photometry_requested(folder, photometry)
+               "photometry": ("linfit" if _photometry_requested(folder, photometry)
                             else "scalar"),
                "photometry_applied": stats.get("photometry_mode", "scalar"),
                # Both of these change the MERGED data, so both belong in the
@@ -10250,7 +11150,7 @@ def run(folder, progress: Progress, crop_pc=1600, denoise="off",
     stats["finished"] = datetime.datetime.now().isoformat(timespec="seconds")
     # A step's cost is the gap to the NEXT log line, so the last step of the run
     # has never had one and has never been timed. On the first full report from
-    # a real run the whole Pellett layer was simply absent from the list, and
+    # a real run the whole tangential-filter layer was simply absent from the list, and
     # the "steps under 1s" remainder quietly absorbed it. Close the interval
     # before measuring it.
     progress.log("assembling the run report...", None)

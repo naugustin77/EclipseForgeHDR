@@ -29,6 +29,8 @@ ZONES = (("limb", 1.02, 1.15), ("inner", 1.15, 1.6), ("outer", 1.6, 2.2))
 #: the coarse band reads the corona's own steep fall-off as a "ring" next to
 #: the limb, so it starts further out
 COARSE_FROM = 1.25
+#: the limb zone starts at least this many px outside the limb (the limb's own ramp)
+LIMB_FROM_PX = 12.0
 BANDS = (("fine", 0.6, 4.0), ("coarse", 4.0, 30.0))      # gaussian sigmas in px, along the radius
 
 
@@ -77,6 +79,18 @@ def measure(Y, cy, cx, R, rmask=None, nsec=8, step=0.5):
                 if zname == "limb":
                     continue
                 za = max(za, COARSE_FROM)
+            elif zname == "limb":
+                # THE LIMB ITSELF IS NOT A RING (2026-11-27). The zone was
+                # calibrated on discs of 300-620 px, where 1.02 R lies 6-12 px
+                # outside the limb. On a 133 px disc it lies 2.7 px outside,
+                # inside the merged limb's own ramp (the corona peaks 4-5 px
+                # out, then falls): three stacks of one wide-field set, two
+                # with rings and one without, all read 1.4-1.5 % at 1.045 R
+                # with coherence 1.0. The zone starts LIMB_FROM_PX outside the
+                # limb at least: those three then read 0.18-0.20 % there (limit
+                # 0.45 %), and the two ringed ones are still caught by the
+                # inner zone (coherence 0.67-0.72 at 1.19 R against 0.48).
+                za = max(za, (R + LIMB_FROM_PX) / R)
             m = (rad >= za) & (rad < zb)
             if m.sum() < 8:
                 continue
@@ -104,7 +118,7 @@ LIMITS = {("fine", "limb"): (0.45, 0.80), ("fine", "inner"): (0.10, 0.60),
           ("coarse", "outer"): (0.50, 0.60)}
 
 #: the look's detail turned off, to tell rings from the look from rings in the stack
-DETAIL_OFF = {"detailGain": 0.0, "hillMix": 0.0, "structure": 0.0, "bandDetail": 0.0,
+DETAIL_OFF = {"detailGain": 0.0, "pconvMix": 0.0, "structure": 0.0, "bandDetail": 0.0,
               "innerDetail": 0.0, "clarity": 0.0}
 
 

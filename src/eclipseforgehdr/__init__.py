@@ -1,4 +1,4 @@
-__version__ = "0.33.0"
+__version__ = "0.34.0"
 
 # 0.23.3 changes the SHARED PEDESTAL for any file whose header reports no black
 # level (every FITS, normally): fits.py stops reading OFFSET as one, and the fit
@@ -225,7 +225,7 @@ CACHE_FAMILIES = (
     # at render time, so a 0.22.65 work directory (partial-convolution masks included) is
     # reused exactly as it stands and nothing needs rebuilding.
     # 0.22.67 changes the partial-convolution MASKS, but they carry their own recipe version
-    # (detail.HILL_BUILD) and the server rebuilds them on their own when it is
+    # (detail.PCONV_BUILD) and the server rebuilds them on their own when it is
     # stale -- so the expensive stack is still reused and nothing else moves.
     frozenset({"0.22.63", "0.22.64", "0.22.65", "0.22.66", "0.22.67",
                "0.22.68"}),
@@ -234,15 +234,15 @@ CACHE_FAMILIES = (
     # 0.22.70 only takes VNG off the toolbar and makes the run report say which
     # demosaic it used -- the default path is bit-identical to 0.22.69.
     # 0.22.71 changes the partial-convolution masks only; they carry their own recipe version
-    # (detail.HILL_BUILD) and are rebuilt on their own, so the stack is reused.
+    # (detail.PCONV_BUILD) and are rebuilt on their own, so the stack is reused.
     # 0.22.72 is render-only: the chroma fade is built when the layers are
     # loaded, so nothing on disk moves and nothing is rebuilt.
     frozenset({"0.22.69", "0.22.70", "0.22.71", "0.22.72"}),
     # 0.22.73 changes the prominence mask, which MGN and the partial-convolution masks are
     # both built with, so the layers themselves differ. Its own family.
     # 0.22.74 adds a per-pixel noise map beside the partial-convolution masks and a monochrome
-    # partial-convolution view. The map is written by build_hill, which carries its own recipe
-    # version (detail.HILL_BUILD), so the masks are rebuilt on their own and
+    # partial-convolution view. The map is written by build_pconv, which carries its own recipe
+    # version (detail.PCONV_BUILD), so the masks are rebuilt on their own and
     # the expensive stack is reused; the view is render-only.
     # 0.22.75 renames things on screen and in the run log only -- no product
     # on disk changes, so 0.22.74's cache is reused as it stands.
@@ -266,7 +266,7 @@ CACHE_FAMILIES = (
     # 0.22.82 reverted that chain; 0.22.83 adds ECLIPSEFORGE_NO_SKYGRAD, which
     # is off unless it is set, so with it unset the two write identical
     # products. 0.22.84 touches the partial-convolution MASKS (their own recipe
-    # version, detail.HILL_BUILD, rebuilds them on their own in seconds), the
+    # version, detail.PCONV_BUILD, rebuilds them on their own in seconds), the
     # renderer and the server's own cache check -- nothing that can alter a
     # merged image. So a 0.22.82 or 0.22.83 work directory is reused as it
     # stands.
@@ -286,7 +286,7 @@ CACHE_FAMILIES = (
     # stacked WITHOUT it, and opts.json already carries the mode, so the
     # per-folder check catches exactly those and leaves the rest alone. A
     # folder stacked with the marker file compares equal and keeps its
-    # stack, which is the whole reason the stored value stayed "hill".
+    # stack, which is the whole reason the stored value stayed unchanged until 0.34.0.
     frozenset({"0.22.82", "0.22.83", "0.22.84", "0.22.85", "0.22.86"}),
     # 0.22.87 uncouples the exposure-exponent trial from the moon-MASK
     # verdict. On any bracket where the mask was rejected -- the routine
@@ -313,8 +313,8 @@ CACHE_FAMILIES = (
     # it removes a render-time slider and its stack-time measurement, and
     # changes the fallback path, which has its own opts.json mode. A 0.23.4
     # stack is the same data.
-    # 0.23.6 rebuilds only the partial-convolution masks (HILL_BUILD 7);
-    # the stack is the same data. 0.23.7 likewise (HILL_BUILD 10).
+    # 0.23.6 rebuilds only the partial-convolution masks (PCONV_BUILD 7);
+    # the stack is the same data. 0.23.7 likewise (PCONV_BUILD 10).
     frozenset({"0.23.4", "0.23.5", "0.23.6", "0.23.7"}),
     # 0.23.10 adds a file (prom_stack.npy, the deconvolved fast-tier stack for
     # the prominence-layer export) and changes nothing else the run writes. A
@@ -329,7 +329,7 @@ CACHE_FAMILIES = (
     # calibration-folder guards, the prominence layer from the short frames, the
     # Moon layer), so no older cache is the same data. Its own family: one
     # re-stack per folder. Layer and mask rebuilds after that carry their own
-    # recipe numbers (detail.LAYER_BUILD, HILL_BUILD).
+    # recipe numbers (detail.LAYER_BUILD, PCONV_BUILD).
     frozenset({"0.25.0"}),
     # 0.26.0 changes the stack again: long-exposure hot pixels repaired frame
     # by frame (raw.isolated_hot), frame gains without the saturation bias,
@@ -380,6 +380,14 @@ CACHE_FAMILIES = (
     # set with PEDESTAL stacks differently (values below the pedestal kept):
     # the CHANGELOG asks for Clear cache once on such sets.
     frozenset({"0.32.0", "0.32.1", "0.33.0"}),
+    # 0.34.0 changes the stack for sets with passing cloud (only the steady
+    # part of totality is stacked, in every exposure), for sets that drift
+    # (every exposure's reference frame from the same moment, exposures
+    # re-aligned on the corona) and for a turn only one exposure shows (refused
+    # and stacked again). Its own family: one re-stack per folder. Layer files
+    # and settings of older versions keep working under their current names
+    # (oldnames.py).
+    frozenset({"0.34.0"}),
 
 )
 

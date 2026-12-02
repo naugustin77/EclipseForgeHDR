@@ -33,7 +33,7 @@ server.STATE["folder"] = tmp
 
 # a look: some portable, some local
 look = dict(DEFAULTS)
-look.update({"clarity": 0.80, "hillMix": 0.5, "hillGain": 0.12,
+look.update({"clarity": 0.80, "pconvMix": 0.5, "pconvGain": 0.12,
              "discLevel": 0.111, "ringBlend": 0.7, "bgBlack": 0.099})
 
 r = app.post("/api/settings/save", json={"params": look, "name": "look1"})
@@ -64,7 +64,7 @@ r = app.post("/api/settings/load", json={"path": path}); j = r.get_json()
 assert j["params"]["clarity"] == DEFAULTS["clarity"], "omitted key kept a stale value"
 print("omitted key : reset to default (%.2f), not left at 0.80" % j["params"]["clarity"])
 
-# 4. unknown keys ignored, old version warns about hillGain
+# 4. unknown keys ignored, old version warns about pconvGain
 doc["portable"]["somethingFromTheFuture"] = 1.0
 doc["version"] = "0.22.83"
 json.dump(doc, open(path, "w"))

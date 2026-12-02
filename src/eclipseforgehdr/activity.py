@@ -47,7 +47,7 @@ from . import extras as _ex
 OPTIONS = [
     dict(id="scale", label="Detail", type="select", default="look",
          values=[["look", "as in the look"], ["fine", "fine"], ["coarse", "coarse"]],
-         title="The partial convolution's scales (2, 4, 8, 16, 32 px) and their weights: as the look in tab 3 "
+         title="The streamer sharpening's scales (2, 4, 8, 16, 32 px) and their weights: as the look in tab 3 "
                "sets them (the five scale sliders and the log stretch), fine (2 and 4 px: thin threads, and "
                "the grain with them), or coarse (8-32 px: broad loops and streamers)."),
     dict(id="grain", label="Grain", type="select", default="soft",
@@ -139,7 +139,7 @@ PC_GAINS = {"fine": (0.5, 1.0, 0.0, 0.0, 0.0),
 
 class _PC:
     """The app's partial convolution (detail.py) on one bracket, with the
-    look's settings: the log mapping at the look's stretch (10^hillLogK),
+    look's settings: the log mapping at the look's stretch (10^pconvLogK),
     the polar partial blur per scale with the Moon left out and the radial
     bias removed, the masks summed in im_log units with the look's five
     scale weights (normalised to the default ladder's sum, as the renderer
@@ -152,12 +152,12 @@ class _PC:
         if mode in PC_GAINS:
             g = PC_GAINS[mode]
         else:
-            g = [float(look.get("hill%d" % i, d_)) for i, d_ in enumerate(_HD)]
+            g = [float(look.get("pconv%d" % i, d_)) for i, d_ in enumerate(_HD)]
         ssum = sum(g)
         g = [x * (sum(_HD) / ssum) for x in g] if ssum > 1e-6 else list(_HD)
-        self.sc = [(max(0.7, float(s_) / rd), float(gn)) for s_, gn in zip(_d.HILL_SCALES, g) if gn > 1e-6]
-        self.full_sc = [float(s_) for s_, gn in zip(_d.HILL_SCALES, g) if gn > 1e-6]
-        self.K = 10.0 ** float(look.get("hillLogK", 5.0))
+        self.sc = [(max(0.7, float(s_) / rd), float(gn)) for s_, gn in zip(_d.PCONV_SCALES, g) if gn > 1e-6]
+        self.full_sc = [float(s_) for s_, gn in zip(_d.PCONV_SCALES, g) if gn > 1e-6]
+        self.K = 10.0 ** float(look.get("pconvLogK", 5.0))
         self.cy, self.cx = cy, cx
         self.pk = None
 
@@ -322,7 +322,7 @@ def motion(wd, geo, folder, v, out_base, prog=None, preview=False):
     r_moon = Rm + (max(offs) if offs else 0.0) / q + 2.0
     try:
         pc = _PC(v.get("scale", "look"), q, cy, cx, look=v.get("_look"))
-        r_moon += float(getattr(pc.d, "HILL_LIMB_PAD", 5.0)) / q
+        r_moon += float(getattr(pc.d, "PCONV_LIMB_PAD", 5.0)) / q
         how = ("partial convolution " + "/".join(f"{s_:g}" for s_ in pc.full_sc) + " px"
                + (" (the look's weights)" if v.get("scale", "look") == "look" else ""))
     except Exception:

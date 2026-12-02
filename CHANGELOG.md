@@ -5,6 +5,109 @@ Newest first. Entries from 0.6.1 onward were written at the time. The 0.7.2 –
 own version and from the development record; where a change cannot be pinned to
 an exact version it is filed under the release it is known to precede.
 
+## 0.34.0
+
+**Re-stack once:** 0.33.0 caches are not reused (the stack changed for clouded,
+drifting and turning sets, see below). Saved settings, export sidecars and
+older work folders keep working: setting keys and layer files were renamed
+(below) and older ones are read under their new names.
+
+**Statistics (tab 6, new)**
+- A page of cards made from your own run, each saying whether its figures are
+  measured in your frames, computed for your site or published. *Explore*:
+  the Moon crossing the Sun against time, with one of your frames as shot at
+  totality and the catalogue stars round the Sun; the eclipse in facts; how
+  steadily the mount held the Sun and the Moon's track; the sky at totality
+  with the planets, the stars to magnitude 5.5 and switchable sky lines
+  (constellation lines with names, ecliptic, coordinate grid); the stars found
+  behind the Sun; the Sun's edge unrolled with the prominences, their heights
+  above the Sun's surface and what the Moon hid. *In numbers*: your place in
+  the path with the Moon's shadow; the scales of the picture; light and
+  exposure. *In pictures*: the exposure ladder as shot; your Moon against a
+  map of the real Moon; the shape of the corona (Ludendorff flattening) among
+  published values and the solar cycle; how radial the corona's structure
+  runs, measured in cells round the Sun.
+- **Statistics sheet** in Extras: the same as an A4 page for print, a 9:16
+  story or 4:5 slides; the site's coordinates can be left off.
+- **Comets:** a comet found in the stack is offered, you confirm it, it is
+  named and marked (star card, overlay, sheet), with its own gain; for a
+  sungrazer the Kreutz group's path is drawn. **Planets** in the frame are
+  named in the overlay and the sky map.
+
+**Plan (tab 7, new)**
+- A coming eclipse before the first frame, without a folder. The path on a map
+  for 14 eclipses from 2017 to 2037; for 2 August 2027 the cloud of past years
+  (ERA5, 2005-2025) as clear share, cloud free of low and middle layers, mean
+  cover and high cloud, and temperature, humidity and wind, for 5, 10 or 15
+  days round the date and the last 10 or all years. Odds, not a forecast; the
+  statistics come with the app and work offline over a Natural Earth coast
+  outline.
+- The place: by click, coordinates or a map link, with its height; totality,
+  the contacts in local time, the Sun's height, the Moon's shadow, sky, air and
+  wind; saved places side by side; the horizon round the place from open
+  terrain data (ridge lines by distance) with the Sun's path; the sky day by
+  day in past years.
+- Camera and exposure: about 3 700 camera bodies to choose from, normal or
+  fisheye lens, tracking or a plain tripod (which sets the longest frame); a
+  bracket proposed from a published brightness profile of the corona for that
+  place, the camera's auto bracketing, or your own, each judged (clipping, the
+  longest frame, light for the outer corona, the step); the bracket picture;
+  the same lens at other f-numbers; every shutter speed. A finished set's
+  camera, bracket and measured light can be taken into the plan.
+- The frame on the sky with the planets and stars round the Sun and the
+  horizon; on a tripod or alt-az mount it stays level as it moves.
+- The eclipse on the clock with every frame, set-ups as rows, card space and
+  speed, what not to forget on the day; a plan sheet, a printable two-page day
+  plan (PDF) and the bracket as script lines, saved to *EclipseForgeHDR
+  planning* in Documents. A script made elsewhere can be checked against the
+  plan; it is not changed.
+
+**Stacking**
+- **Steady sky:** when the frames' brightness changes over the shoot (thin
+  cloud), only the longest steady stretch is stacked, in every exposure; the
+  log names the seconds kept. Frames forced in stay in.
+- **One reference moment:** on a drifting set every exposure takes its
+  reference frame from the same moment; exposures are re-aligned on the
+  corona when that brings them closer.
+- **Frame rotation** is measured on the corona on every run and corrected only
+  where it is clearly there (an alt-az mount over a long totality); a turn
+  that only one exposure shows is refused and the stack made once more.
+- **Wrong exposure data:** for FITS sets the pre-check compares the labelled
+  times with the frames; in the run an exposure far off its time stops the run,
+  with a button to set Tiers to *By measured brightness* and start again.
+- Picture check: the Moon's own edge no longer reads as a ring on a small Moon;
+  mid-totality frames are no longer taken for contact frames; a re-stack after
+  an unfinished stack says so in the log.
+
+**Result and Extras**
+- A **histogram** at the top of the panel. **Copy image** and **Save image…**
+  on a right-click on the picture.
+- **Plain names** for the detail layers and views, the method and its
+  reference in the tooltip: Multi-scale detail (MGN), Outer streamers (FNRGF),
+  Rays only (tangential filter), Streamer sharpening (partial convolution),
+  Prominence mask.
+- **Directional contrast** (new layer, Inner corona group, off in every look):
+  fine structure in rays and streamers raised along its own direction where it
+  stands above the measured noise.
+- Optional noise map of the merge (tab 2, *Measure the noise*), a *Noise* view
+  and a *Layer noise* comparison of the detail layers.
+- Sky & Sun overlay: the ecliptic, constellation lines and a coordinate grid
+  as options; star names only where there is room; an optional observer line.
+- Prominence heights are given above the Sun's surface everywhere.
+
+**Interface and documents**
+- Every step on the welcome page opens its tab; empty tabs say what they need;
+  a folder of JPEG pictures says why it cannot be merged; the tab bar fits a
+  1280 px window.
+- Getting Started (14 pages) and Manual (43 pages) with the Statistics and Plan
+  tabs. References given as first author et al. and journal.
+
+**Renamed** (no change to the pictures): the partial-convolution layer's
+setting keys and files are `pconv*` (was named after a person), the
+tangential filter's file `tangential.npy`, the linear-fit photometry
+`linfit`. Older names are read by `oldnames.py`. The city list of the site
+form is built from GeoNames directly (`tools/build_eclipse_cities.py`).
+
 ## 0.33.0
 
 **No re-stack for camera raws:** 0.32.x caches are reused. The Moon layer is
@@ -1056,7 +1159,7 @@ shows it. The noise controls added along the way are kept as opt-ins.
   one far-field crop. Those were the starlet denoise's sparse survivors, which
   no mask threshold can take without taking the corona, and they were the
   specks in the far field. On the raw merge the σ model is right and the
-  threshold does what it says. `ECLIPSEFORGE_HILL_DENOISED=1` restores the old
+  threshold does what it says. `ECLIPSEFORGE_PCONV_DENOISED=1` restores the old
   base for an A/B.
 - **Each mask is smoothed along the radius, σ = 2× its scale** (thesis eq. 5.1
   is a Gaussian in radius times a Gaussian in arc; this is the same family
@@ -1067,7 +1170,7 @@ shows it. The noise controls added along the way are kept as opt-ins.
   corona (1.5–2.5 R), which the 3 σ threshold was zeroing, comes through.
   The known price of a radially elongated kernel is faint radial "hair" drawn
   out of noise that survives the threshold, which is why the factor is small.
-  `ECLIPSEFORGE_HILL_RADIAL=<factor>`, 0 = off; the server rebuilds when the
+  `ECLIPSEFORGE_PCONV_RADIAL=<factor>`, 0 = off; the server rebuilds when the
   factor changes. Partial under the same weight as the blur, so the Moon's
   edge does not leak. The noise probe for the threshold now runs the full
   chain (blur + smoothing) on a 1024 px field.
@@ -1082,8 +1185,8 @@ shows it. The noise controls added along the way are kept as opt-ins.
   long-window z (0 below 2.5 σ, 1 at 5 σ). Masks-only view, gain 0.1, display
   rms inner/mid/far: threshold 1.85 alone 0.083/0.041/0.035 (hair);
   threshold 3 alone 0.071/0.032/0.006 (mid corona lost); 1.85 with the gate
-  0.076/0.035/0.004. `ECLIPSEFORGE_HILL_GATE=<σ>` (0 = off),
-  `ECLIPSEFORGE_HILL_GATE_LEN=<factor>`. The noise response and the
+  0.076/0.035/0.004. `ECLIPSEFORGE_PCONV_GATE=<σ>` (0 = off),
+  `ECLIPSEFORGE_PCONV_GATE_LEN=<factor>`. The noise response and the
   structure rms the sliders normalise against are taken before the gate.
 - **Blend into image is an overlay of the masks-only layer, not a
   crossfade.** The slider used to crossfade the whole log-mapped image into
@@ -1096,7 +1199,7 @@ shows it. The noise controls added along the way are kept as opt-ins.
   an image editor. The base stretch now affects the view alone.
 - **Defaults reset to what the reference set settled on**, judged the way
   the talk shows them: masks on mid grey, half size. Radial smoothing and gate
-  OFF (`ECLIPSEFORGE_HILL_RADIAL=2` turns both back on), Noise threshold 0,
+  OFF (`ECLIPSEFORGE_PCONV_RADIAL=2` turns both back on), Noise threshold 0,
   weights 0 / 1 / 0.6 / 0.2 / 0.1 — the 2 px mask carries noise only on this
   set, so the ladder starts at 4 px, which on this set is the same sky as the
   talk's 2 px at half the focal length — Amplification 0.025 (slider 0–0.2),
@@ -1191,8 +1294,8 @@ before and after, no re-stack (the masks rebuild from the cache on Start).
 - **The coverage taper now fades prominence patches only**, not the limb —
   coverage is measured relative to the disc-only weight — so the dead band
   ~σ wide per scale around the Moon is gone.
-- `ECLIPSEFORGE_HILL_NODERADIAL=1` skips the azimuthal-median step for an A/B.
-- HILL_BUILD 7; cache family with 0.23.4/0.23.5.
+- `ECLIPSEFORGE_PCONV_NODERADIAL=1` skips the azimuthal-median step for an A/B.
+- PCONV_BUILD 7; cache family with 0.23.4/0.23.5.
 
 **Not fixed, measured:** the grain. The sub-3 px tangential content of the
 2 px mask at 1.1–1.5 R is 2–3× the photon sigma before and after (it rises
@@ -1408,7 +1511,7 @@ Three rules, all about the recipient rather than the author, all pinned in
   on a noisy set and "this much detail" on a clean one, and did not transfer at
   all.
 
-`baseLift`, `logK`, `hillLogK` and `envGamma` travel but are the awkward ones:
+`baseLift`, `logK`, `pconvLogK` and `envGamma` travel but are the awkward ones:
 they are stretch parameters and the coronal range runs 6.7 to 8.2 EV across the
 test sets, so the same stretch lands differently. A look is mostly stretch, so
 refusing to carry them would make the feature pointless -- but they are the
@@ -1506,7 +1609,7 @@ an A/B is a dropdown rather than creating and deleting files. The marker files
 still work and can be deleted. `ECLIPSEFORGE_PHOTOMETRY` still overrides the
 toolbar in either direction — `linfit` or `scalar` — for a bisect.
 
-opts.json still stores "hill"/"scalar", deliberately: a folder already stacked
+opts.json still stores its old value for the fit, or "scalar", deliberately: a folder already stacked
 with the fit compares equal and keeps its stack, while one stacked without it
 re-stacks under the new default. That is a per-folder decision the cache key
 already knew how to make, so 0.22.86 joins 0.22.82-85's family rather than
@@ -1547,7 +1650,7 @@ way and by the same factor as ours. Three things AROUND it were ours.
 ### 1. The Partial conv view had no headroom (render)
 
 Our log map normalises the 99.95th percentile of the luminance to xn = 1, so
-`hill_log` reaches 1.000 at the limb and the whole display range is spent before
+`pconv_log` reaches 1.000 at the limb and the whole display range is spent before
 a single mask is added. Every positive coefficient there clipped -- and the limb
 is where the masks are strongest, so the bright collar came out as a flat white
 band with its detail missing.
@@ -1560,13 +1663,13 @@ change the balance between them. The composite path is untouched.
 
 ### 2. The Amplification slider was calibrated in units of noise (render)
 
-`_k = hillGain / hill_rms[0]` -- the 2 px mask's total spread over the corona.
+`_k = pconvGain / pconv_rms[0]` -- the 2 px mask's total spread over the corona.
 On a noisy bracket most of that IS noise, so the same slider setting gave a
 quiet picture on a clean set and a grainy one on a noisy set, and turning it
 down to kill the grain took the structure with it at the same rate.
 
 Both terms were already measured: `resp[i]` is the scale's response to unit
-white noise through the same polar high-pass, and `hill_sigma` is the per-pixel
+white noise through the same polar high-pass, and `pconv_sigma` is the per-pixel
 sigma of im_log from the photon model. So
 
     structure^2 = total^2 - (resp[i] * rms(sigma))^2
@@ -1597,7 +1700,7 @@ coefficients, the second removes what is left above them, and what survives is
 sparse and isolated. That is the speckled look, and it is why raising the slider
 takes structure with it.
 
-`ECLIPSEFORGE_HILL_NODENOISE=1` builds the masks on the raw merged luminance
+`ECLIPSEFORGE_PCONV_NODENOISE=1` builds the masks on the raw merged luminance
 instead. NOT the default: "fine" denoise is also what stops the far field
 tearing itself apart, and which is better is a picture judgement on a real
 bracket. The masks carry a `base` field now and the server rebuilds them when it
@@ -1630,14 +1733,14 @@ family: 0.22.83 only adds a switch that is off unless set, and 0.22.84 touches
 the masks (own recipe version), the renderer and the server's cache check.
 0.22.80 and 0.22.81 stay in no family — each wrote a different merge.
 
-`tools/rebuild_hill.py` does the masks and nothing else, for when only the mask
+A separate tool (removed in 0.34.0; the app rebuilds the masks by itself) did the masks and nothing else, for when only the mask
 setting changes: about two minutes against the five that Start spends redoing
 every other detail layer as well.
 
 ### Note on judging any of this in the preview
 
 The preview is area-decimated and the noise threshold is non-linear, so the two
-do not agree pixel for pixel by construction (`hill_prev_att` corrects the
+do not agree pixel for pixel by construction (`pconv_prev_att` corrects the
 fraction that falls, not the appearance). Grain should be judged on a 16-bit
 export.
 
@@ -1728,7 +1831,7 @@ before and after, not against this one.
 
 **For this bracket, use the scalar chain.** Five of its fourteen tiers cannot be
 aligned by correlation and two links share zero pixels. Remove
-`hill_photometry.txt` / `linear_fit_photometry.txt` from the folder, or drop
+`linear_fit_photometry.txt` from the folder, or drop
 `ECLIPSEFORGE_PHOTOMETRY`, and the per-channel fit is not attempted at all.
 
 ## 0.22.81
@@ -1853,7 +1956,7 @@ A failed link leaves k=1, q=0, and the chaining then composes
 `K[j] = K[j-1] / k`, so the tier inherits its neighbour's ACCUMULATED
 per-channel transform unchanged. The 1 s tier's fit — red 9.7 % above green,
 plus its offset — was handed verbatim to 2 s and 4 s, which are the tiers that
-carry the outer corona. From the run's own `hill_chain` table, all three read
+carry the outer corona. From the run's own `linfit_chain` table, all three read
 
     K = [1.09514, 0.99838, 1.00596]
 
@@ -1933,7 +2036,7 @@ That warning would have identified this in one line instead of an afternoon.
   layer is now absent rather than flat, and the slider says "re-stack needed",
   the way Detail balance and RHEF already did.
 - **The noise threshold was a silent no-op** on masks built before 0.22.74, or
-  when `report.json` carries no hill entry. The slider is disabled with a
+  when `report.json` carries no entry for the masks. The slider is disabled with a
   tooltip saying what to do.
 - **Export tagging.** The sRGB profile is an RGB profile and was being written
   into grayscale TIFFs and mode-L JPEGs; it now goes only on RGB. The 16-bit
@@ -2054,7 +2157,7 @@ says so in the log.
 The preview area-averages 4×4, which is the honest way to shrink a picture and
 keeps every *linear* term a true miniature. The threshold is not linear: it
 compares |M| against k·resp·σ, and a 2 px unsharp mask is zero-mean over a 4 px
-box while `hill_sigma` is smooth and survives the average untouched. Measured
+box while `pconv_sigma` is smooth and survives the average untouched. Measured
 preview ÷ full-res amplitude: **0.28, 0.43, 0.68, 0.89, 0.95** across the five
 scales. So the screen was cleaner than the file it stood for — the opposite of
 what a preview is for.
@@ -2067,7 +2170,7 @@ introduced to stop. Scaling the threshold by the measured per-scale attenuation
 tracks the export on the quantity you actually tune:
 
     far-field texture remaining, as a fraction of threshold 0
-    hillDenoise    export    preview before    preview now
+    pconvDenoise    export    preview before    preview now
         1.0         0.76         0.64             0.82
         2.0         0.60         0.48             0.66
         3.0         0.51         0.40             0.55
@@ -2140,21 +2243,19 @@ first published it belongs in the credit line, not on the slider.
 The group's explainer now says what partial convolution IS -- polar blur, disc
 and prominences excluded from the convolution AND its normalisation, additive
 and linear against the multiplicative layers -- and credits the conference talk
-"Advanced Solar Eclipse Photography" at the end, where the credit belongs. The
+the conference talk at the end, where the credit belongs. The
 tangential button gained the tooltip it never had.
 
 Export view names follow: `_partialconv` and `_tangential` in the filename
-instead of `_hill` and `_pellett`. The saved parameter KEYS are unchanged, so a
-sidecar still reads `hillGain`; renaming those would break every stored preset
-for a cosmetic gain.
+instead of the methods' old names. (The saved parameter keys were renamed in
+0.34.0, with older sidecars and settings files still read.)
 
 The run log says "partial convolution" and "tangential filter" where it said
 the two authors' names. The methods report gains a Partial convolution entry -- it
 had none -- and the tangential entry now cites Druckmüller 2009 §5.1.
 
 The opt-in photometry marker file is now `linear_fit_photometry.txt`
-(`ECLIPSEFORGE_PHOTOMETRY=linfit`). The old `hill_photometry.txt` and
-`=hill` still work, so a folder set up earlier is unaffected.
+(`ECLIPSEFORGE_PHOTOMETRY=linfit`).
 
 README: the tangential section is now named Tangential, and the partial-convolution
 chain has a section of its own -- it had none since it shipped in 0.22.64.
@@ -2165,7 +2266,7 @@ chain has a section of its own -- it had none since it shipped in 0.22.64.
 re-stack: the partial-convolution masks rebuild themselves (about five minutes) because they
 carry their own recipe version, and the stack is reused.
 
-*Denoise slider, HILL CHAIN group, 0 to 6, default 0.* An unsharp mask of a
+*Denoise slider, partial-convolution group, 0 to 6, default 0.* An unsharp mask of a
 region with nothing but noise in it is not flat. Measured on pure white noise,
 the mask's autocorrelation reads +1.000, -0.061, -0.027, -0.009 at lags 0-3
 while the input noise reads +1.000, -0.001, +0.001 -- so every grain comes out
@@ -2181,7 +2282,7 @@ above it the coefficient keeps its own amplitude minus the threshold. The chain'
 linearity survives where there is signal, which is the only place it means
 anything. The sigma is not measured off the image -- `build_hill` carries the
 photon-noise floor through the derivative of the log map, so it is a noise
-MODEL, per pixel, and it is stored as `hill_sigma.npy`. Each scale is scaled by
+MODEL, per pixel, and it is stored as `pconv_sigma.npy`. Each scale is scaled by
 its own measured response to white noise (0.930, 0.979, 0.994, 0.999, 1.000),
 so one slider means the same thing on all five.
 
@@ -2282,7 +2383,7 @@ little it saw -- the rim column above is why the fade runs from 0.35 to 0.7
 coverage rather than switching at 0. `polar_partial_blur` returns that coverage
 now instead of discarding it.
 
-Masks only: `detail.HILL_BUILD` goes to 3, so pressing Start rebuilds them from
+Masks only: `detail.PCONV_BUILD` goes to 3, so pressing Start rebuilds them from
 the existing stack rather than re-stacking.
 
 ## 0.22.70
@@ -2398,7 +2499,7 @@ Rejected, both measured on the same fixture:
   two-sided. Far worse, -3.4 to -6.6: it mirrors the boundary structure back on
   itself.
 
-The masks carry a recipe version now (`detail.HILL_BUILD`), and the server
+The masks carry a recipe version now (`detail.PCONV_BUILD`), and the server
 rebuilds them on their own when it is stale, so this costs the polar blur and
 not a re-stack.
 
@@ -2456,7 +2557,7 @@ Measured, fine-scale rms in the render: 0.018 at k=1e6, 0.026 at 1e4, 0.035 at
 
 `Y` on the existing path is an envelope times a detail modulation; `Y_hill` is
 a log-mapped 0..1 image. On the reference fixture their means differ by about
-3x, so every intermediate `hillMix` was mostly just making the picture
+3x, so every intermediate `pconvMix` was mostly just making the picture
 brighter -- which is exactly what a blown-out inner corona looks like.
 
 The two are now matched on their mean over the 1.15-3 R annulus before the
@@ -2467,18 +2568,18 @@ the ratio, so there is no feedback and it settles in one frame. A mean rather
 than a median so the page does not have to sort a million floats per slider
 move, and so the two implementations agree.
 
-After the fix, mean brightness at hillMix 0 / 0.3 / 1.0 reads 0.147 / 0.142 /
+After the fix, mean brightness at pconvMix 0 / 0.3 / 1.0 reads 0.147 / 0.142 /
 0.130 against 0.147 / 0.30 / 0.44 before.
 
 ## 0.22.65
 
 **The partial-convolution masks can be built from a work directory that is already stacked.**
-Press Start on a stacked folder and, if `hill.npy` is missing, it is built from
+Press Start on a stacked folder and, if `pconv.npy` is missing, it is built from
 the merged luminance and the geometry that are already on disk -- the polar blur
 alone, not a 13-minute re-stack. The same argument the RHEF layer makes.
 
 Also: the renderer's fallback measurement of the mask scale (used when the run
-report carries no `hill` section) measured over the WHOLE plane including the
+report carries no section for the masks) measured over the WHOLE plane including the
 occulted disc, where the masks are the difference between a black plateau and a
 partial convolution with nothing to work with. On the test fixture that read
 3.4e-2 against a true 5.7e-3 -- a factor of six, straight into what the
@@ -2500,7 +2601,7 @@ straight off the talk's slide. `im_blur` is the polar-oriented, PARTIAL blur of 
 log-mapped image, with the Moon and the prominences excluded from the
 convolution. Scales 2, 4, 8, 16, 32 px; amplification factors default to the
 talk's own 100 : 60 : 20 : 10 ratios, extended one octave, under one master gain.
-Off by default (`hillMix` 0), and at 0 the render is bit-identical to 0.22.63.
+Off by default (`pconvMix` 0), and at 0 the render is bit-identical to 0.22.63.
 
 **Why this is not a rearrangement of what was already here.** MGN, RHEF and
 NAFE all NORMALISE -- they divide the local residual by a local statistic, or
@@ -3307,7 +3408,7 @@ cache once so it is re-read.
 Corrects how the new photometric mode fits its line, after reading
 the method's own documentation rather than assuming.
 
-`LinearFit` is **not** least squares. Its developer reference describes it
+The published linear fit is **not** least squares. Its developer reference describes it
 as "robust straight line fitting by minimization of mean absolute
 deviation", calls the intercept "a constant additive pedestal present in
 the whole dataset", and lists no rejection settings at all — the
@@ -3356,9 +3457,9 @@ not about correctness, on one dataset, with an estimator that has been
 wrong before. The published method is the defensible one to offer, so it
 is offered, and the measurement is recorded beside it.
 
-To switch it on, put a file named `hill_photometry.txt` in the folder of
-raw frames, then clear the cache and run. (`ECLIPSEFORGE_PHOTOMETRY=hill`
-does the same from a command line.) The log states plainly which mode
+To switch it on, put a marker file in the folder of raw frames (since
+0.22.77 named `linear_fit_photometry.txt`), then clear the cache and run.
+(`ECLIPSEFORGE_PHOTOMETRY=linfit` does the same from a command line.) The log states plainly which mode
 produced the image and what the two chains differ by.
 
 One property of the method worth knowing: a chain of pairwise fits
@@ -3576,14 +3677,14 @@ coronal range                      5.8 EV     7.5 EV
 
 ```
 CR2 (raw)      white_level 16383   linear_max 15092   black 2047
-DNG (Adobe)    white_level 15092   linear_max 15092   black 2048
+DNG (converter) white_level 15092   linear_max 15092   black 2048
 ```
 
 `RawFile` used `white_level`: `sat_level = (16383 - 2047) * 0.975 =
 13977` against a real clip point of **13045** — 7% high, so every
 blown-highlight photosite was declared valid and merged at full weight,
 producing the ring at each tier's clip radius, matching within 0.6 px.
-Adobe writes the true value into a DNG.
+A DNG converter writes the true value into a DNG.
 
 **Fix.** The linearity limit is now preferred when reported (guarded
 positive, below the container ceiling, above half of it, and above
@@ -4079,7 +4180,7 @@ A factor of 9.3 across the bracket where the raws give 1.08, and a limb
 fit rms 3.3% of its own radius.
 
 Everything assumes signal proportional to exposure time; a raw file
-has that, an export does not, since Adobe applies an unpublished tone
+has that, an export does not, since a raw developer applies an unpublished tone
 curve `TiffFrame`'s sRGB inversion can't undo. Flats fail the same
 way: falloff disagrees, 184.0% (TIFF) vs 105.6% (raw), same lens, same
 30 frames.
@@ -4535,7 +4636,7 @@ outward. Shipped at **half** the best measured value, since
 quarter-resolution sRGB exports can't separate faint structure from
 noise. `_MERGE_FLOOR = 0` restores earlier builds exactly.
 
-A LinearFit-style intercept for the photometric calibration, previously
+A linear-fit-style intercept for the photometric calibration, previously
 recommended on a published slide, tested against the tiers, pair by pair:
 
 ```
@@ -5595,7 +5696,7 @@ served the flat correctly, but the browser's preview picked its layer
 source with a ternary chain ending in a bare fallback to the prominence
 gate:
 
-    VIEW==="pellett" ? L.pel[j]/255 : pr[j]/255
+    VIEW==="tangential" ? L.pel[j]/255 : pr[j]/255
 
 `prom` "worked" only by being the fallback — any later view, Flat
 included, silently drew it instead. Mean absolute difference between

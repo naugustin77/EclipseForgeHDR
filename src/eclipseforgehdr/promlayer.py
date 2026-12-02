@@ -568,6 +568,13 @@ SHORT_FILE = "prom_short.npy"        # the short-frame stack (before the light i
 SHORT_W = "prom_short_w.npy"         # its coverage (sum of weights), 0 = no frame saw the pixel
 SHORT_WC = "prom_short_wclean.npy"   # the part of it from frames at least 8 px clear of their own clipping
 SHORT_META = "prom_short.json"
+# THE SHORT FRAMES ALONE (2026-11-23), for the statistics sheets' prominence
+# close-ups: the same registered, calibrated frames as SHORT_FILE but without
+# the bracket's fast tiers (which outweigh the short frames by their exposure
+# time wherever they are unclipped) and without the fall-back to the merge.
+# Nothing in the picture reads it.
+SHORT_ONLY = "prom_shortonly.npy"
+SHORT_ONLY_W = "prom_shortonly_w.npy"
 CORONA_RGB = "corona_rgb.npy"        # the merge without prominence light, full frame
 CORONA_LUM = "corona_lum.npy"
 REMOVED_FILE = "prom_removed.npy"    # luminance taken out of the merge, disc box
@@ -708,6 +715,7 @@ def build_short_stack(wd, items, cy, cx, R, H, W, progress=None):
     ring = (rr > 1.1) & (rr < 1.4)
     Gref = _pgauss(ref[..., 1], 3)
     acc = np.zeros(ref.shape, np.float64); accw = np.zeros(ref.shape[:2], np.float64)
+    acc_s = np.zeros(ref.shape, np.float32); accw_s = np.zeros(ref.shape[:2], np.float32)
     accwc = np.zeros(ref.shape[:2], np.float64)
     notes = []
 
@@ -775,6 +783,9 @@ def build_short_stack(wd, items, cy, cx, R, H, W, progress=None):
             wt = float(it["sec"]) * w
             acc += rgb.astype(np.float64) * k * wt[..., None]
             accw += wt
+            if not str(it.get("name", "")).startswith("tier"):
+                acc_s += (rgb * np.float32(k)) * wt[..., None].astype(np.float32)
+                accw_s += wt.astype(np.float32)
             accwc += float(it["sec"]) * wmoon * (wclip >= 0.999)
             note = {"name": it["name"], "sec": float(it["sec"]), "used": True,
                     "shift": [round(dy, 2), round(dx, 2)], "corr": round(cc, 3), "fine": anote,
@@ -808,6 +819,16 @@ def build_short_stack(wd, items, cy, cx, R, H, W, progress=None):
     np.save(os.path.join(wd, SHORT_FILE), S.astype(np.float32))
     np.save(os.path.join(wd, SHORT_W), accw.astype(np.float32))
     np.save(os.path.join(wd, SHORT_WC), accwc.astype(np.float32))
+    try:
+        for _f in (SHORT_ONLY, SHORT_ONLY_W):
+            if os.path.exists(os.path.join(wd, _f)):
+                os.remove(os.path.join(wd, _f))
+        if float(accw_s.max()) > 0:
+            np.save(os.path.join(wd, SHORT_ONLY), (acc_s / np.maximum(accw_s, 1e-30)[..., None]).astype(np.float32))
+            np.save(os.path.join(wd, SHORT_ONLY_W), accw_s)
+    except Exception as _e:
+        log(f"[warn] prominence layer: the short frames' own stack was not saved ({_e})")
+    del acc_s, accw_s
     json.dump({"box": [y0, y1, x0, x1], "items": notes}, open(os.path.join(wd, SHORT_META), "w"),
               indent=1)
     n = sum(1 for x in notes if x.get("used"))

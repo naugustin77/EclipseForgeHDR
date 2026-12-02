@@ -179,6 +179,42 @@ def shoot_contacts(site, stamps, contacts=None, slack_s=90.0):
     return None
 
 
+def from_first_stacked(rep):
+    """report["contacts"] with its seconds counted from report["shot_first"].
+
+    THE REPORT HAS TWO CLOCKS (2026-11-28). c2_s, mid_s and c3_s count from
+    the first frame of the shoot. "shot_first", the Moon track's times and
+    every frame time drawn from them count from the first frame that was
+    STACKED. The two are one moment until frames at the start are left out
+    (darker frames, or the unsteady part of totality). On a wide-field set
+    whose first 132 s were left out, the statistics sheet and the time card
+    drew every frame 132 s early against totality: the frames seemed to
+    start two minutes before second contact and to end at mid-totality.
+
+    The first frame on the camera's clock is first_ut_h + offset_h; its
+    distance to shot_first is taken off the contact seconds. Without those
+    figures the contacts are returned as they are. The copy carries the
+    shift as "shift_s"."""
+    ct = dict((rep or {}).get("contacts") or {})
+    first = (rep or {}).get("shot_first")
+    try:
+        d0 = _dt.datetime.strptime(str(first), "%Y:%m:%d %H:%M:%S")
+        sec = int(round((float(ct["first_ut_h"]) + float(ct["offset_h"])) * 3600.0))
+        base = d0.replace(hour=0, minute=0, second=0, microsecond=0) + _dt.timedelta(seconds=sec)
+        # the day nearest the first stacked frame (a shoot across midnight)
+        base = min((base + _dt.timedelta(days=k) for k in (-1, 0, 1)), key=lambda b: abs((b - d0).total_seconds()))
+        shift = (d0 - base).total_seconds()
+    except Exception:
+        return ct
+    if abs(shift) < 0.5 or abs(shift) > 6 * 3600:
+        return ct
+    for k in ("c2_s", "mid_s", "c3_s", "contact_c2_s", "contact_c3_s"):
+        if ct.get(k) is not None:
+            ct[k] = float(ct[k]) - shift
+    ct["shift_s"] = shift
+    return ct
+
+
 def _hms(h):
     sgn = "-" if h < 0 else "+"
     s = int(round(abs(h) * 3600.0))

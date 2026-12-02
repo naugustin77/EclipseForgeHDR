@@ -31,6 +31,7 @@ from scipy import ndimage
 from . import polarmap as _pm
 
 GOLD = (232, 163, 61)
+LAST_STAR_MARKS = (0, 0, [])
 BG = (0, 0, 0)
 KM_PER_RSUN = 695700.0
 EARTH_DIAM_KM = 12742.0
@@ -103,7 +104,96 @@ def _scale_ctx(ctx, f):
     if ctx.get("km_px"):
         c["km_px"] = ctx["km_px"] * f
     c["stars"] = [dict(st, x=st["x"] * f, y=st["y"] * f) for st in ctx["stars"]]
+    if ctx.get("skymap"):
+        m = ctx["skymap"]
+        c["skymap"] = dict(m, ax=[q * f for q in m["ax"]], ay=[q * f for q in m["ay"]])
     return c
+
+
+SKY_FIT_MIN = 8                         # matched stars for a map of the picture's own
+SKY_FIT_CUBIC_MIN = 30                  # ... and for one that holds the lens's distortion (third order)
+GRID_DEC_STEPS = (1 / 12.0, 1 / 6.0, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0)        # degrees
+GRID_RA_STEPS_MIN = (0.25, 0.5, 1.0, 2.0, 4.0, 5.0, 10.0, 20.0, 30.0, 60.0)   # minutes of time
+
+
+def _sky_map(sj, cat, geo, s):
+    """THE SKY IN THE PICTURE (2026-11-29). Where a place of the sky (RA, Dec,
+    J2000) lies in the picture: the tangent plane about the Sun (xi east, eta
+    north, in degrees), then a linear map to pixels,
+        x = ax . (1, xi, eta),   y = ay . (1, xi, eta).
+    Great circles (the ecliptic, a meridian, a constellation line) are
+    straight in the tangent plane and stay straight in the picture.
+    With SKY_FIT_MIN matched stars or more the map is fitted to their measured
+    places (stars more than three times the median off are left out of a
+    second fit). Measured on the wide-field set, 110 stars: the stars lie a
+    median 4 px from where the fitted map puts them, against 11 px with the
+    stored solution, which has one scale, two directions and the Moon's centre
+    as the Sun's place; the fit puts the Sun 10 px from the Moon's centre.
+    With fewer stars: the stored solution. None without a solved match.
+
+    THE LENS'S DISTORTION (2026-12-01). The 4 px above were the lens: with
+    SKY_FIT_CUBIC_MIN stars or more the map is of third order in (xi, eta).
+    On the wide-field set (98 stars) the stars then lie a median 0.5 px from
+    the map (3.3 px straight), and the Moon's centre as the ephemeris gives
+    it lands 0.7 px from the measured one (5.5 px straight). The Sun then
+    sits 4.5 px from the Moon's centre: the true distance of their centres
+    at the stack's Moon instant (30 arcsec, from the eclipse elements and
+    from an independent ephemeris). The "10 px" was the straight map's error,
+    not a fault of the Moon's place."""
+    if cat.get("status") != "solved":
+        return None
+    try:
+        from . import starcat as _sc
+        ra0, de0 = float(cat["sun_ra"]), float(cat["sun_dec"])
+        st = [q for q in (sj.get("stars") or []) if q.get("class") == "star" and (q.get("catalogue") or {}).get("ra") is not None]
+        if len(st) >= SKY_FIT_MIN:
+            xi, eta, cc = _sc._gnomonic(np.array([q["catalogue"]["ra"] for q in st], float),
+                                        np.array([q["catalogue"]["dec"] for q in st], float), ra0, de0)
+            X, Y = np.array([q["x"] for q in st], float) / s, np.array([q["y"] for q in st], float) / s
+            def _fit(deg):
+                M = _sky_basis(xi, eta, deg)
+                ok = cc > 0.2
+                for _ in range(3 if deg == 3 else 2):
+                    if int(ok.sum()) < max(SKY_FIT_MIN, 2 * M.shape[1]) or np.linalg.matrix_rank(M[ok]) < M.shape[1]:
+                        return None
+                    ax, ay = np.linalg.lstsq(M[ok], X[ok], rcond=None)[0], np.linalg.lstsq(M[ok], Y[ok], rcond=None)[0]
+                    res = np.hypot(M @ ax - X, M @ ay - Y)
+                    ok = (cc > 0.2) & (res <= 3.0 * max(float(np.median(res[ok])), 0.5))
+                return dict(ra0=ra0, de0=de0, ax=[float(q) for q in ax], ay=[float(q) for q in ay], n=int(ok.sum()),
+                            how="stars", deg=deg, resid_px=round(float(np.median(res[ok])) * s, 1), _r=float(np.median(res[ok])))
+            f1 = _fit(1)
+            if f1 is not None:
+                # third order only where the lens shows: it must bring the stars clearly closer
+                f3 = _fit(3) if len(st) >= SKY_FIT_CUBIC_MIN else None
+                best = f3 if (f3 is not None and f3["_r"] < 0.7 * f1["_r"]) else f1
+                best.pop("_r", None)
+                return best
+        tn, te = math.radians(float(cat["north_deg_cw_from_up"])), math.radians(float(cat["east_deg_cw_from_up"]))
+        kk = float(cat["arcsec_per_px"]) / 3600.0
+        Ai = np.linalg.inv(np.array([[math.sin(te), -math.cos(te)], [math.sin(tn), -math.cos(tn)]])) / (kk * s)
+        return dict(ra0=ra0, de0=de0, ax=[float(geo["cx"]) / s, float(Ai[0, 0]), float(Ai[0, 1])],
+                    ay=[float(geo["cy"]) / s, float(Ai[1, 0]), float(Ai[1, 1])], n=0, how="solution", resid_px=None)
+    except Exception:
+        return None
+
+
+def _sky_basis(xi, eta, deg=1):
+    """The terms of the picture's map: 1, xi, eta, and with deg 3 also the
+    second- and third-order ones (the lens's distortion)."""
+    cols = [np.ones_like(xi), xi, eta]
+    if deg >= 3:
+        cols += [xi * xi, xi * eta, eta * eta, xi ** 3, xi * xi * eta, xi * eta * eta, eta ** 3]
+    return np.column_stack(cols)
+
+
+def _sky_xy(ctx, ra, dec):
+    """Picture places (x, y arrays) of sky places (deg, J2000) and which of
+    them the tangent plane can show (within 78 degrees of the Sun)."""
+    from . import starcat as _sc
+    m = ctx["skymap"]
+    xi, eta, cc = _sc._gnomonic(np.atleast_1d(np.asarray(ra, float)), np.atleast_1d(np.asarray(dec, float)), m["ra0"], m["de0"])
+    B = _sky_basis(xi, eta, m.get("deg", 1))
+    return (B @ np.asarray(m["ax"], float), B @ np.asarray(m["ay"], float), cc > 0.2)
 
 
 def _shrink(rgb, ow, oh):
@@ -144,13 +234,25 @@ CATALOGUE = [
                   title="The Sun's rotation axis (solid) and equator (dashed), with N, E, S, W at the ring."),
              dict(id="stars", label="Stars", type="check", default=True,
                   title="The stars matched to the catalogue, circled and named with their magnitude."),
+             dict(id="cometpath", label="Comet path", type="check", default=True,
+                  title="With a confirmed comet on the path of the Kreutz sungrazers: that path as a faint dotted line, "
+                        "from the picture's edge towards the Sun. It is the family's path computed for the date, not this "
+                        "comet's own orbit."),
+             dict(id="ecliptic", label="Ecliptic", type="check", default=False, adv=True,
+                  title="The ecliptic, the Sun's yearly way among the stars (the planets keep close to it), as a faint "
+                        "broken line through the Sun's place. Needs the star match."),
+             dict(id="constlines", label="Constellation lines", type="check", default=False, adv=True,
+                  title="The constellation figures as faint lines between their stars. Needs the star match."),
+             dict(id="grid", label="Coordinate grid", type="check", default=False, adv=True,
+                  title="Lines of right ascension and declination (J2000), labelled at the picture's edge. Needs the "
+                        "star match."),
              dict(id="proms", label="Prominences", type="check", default=True,
-                  title="A hairline from every prominence found along the limb to its height above the Moon's edge, "
+                  title="A hairline from every prominence found along the limb to its height above the Sun's surface, "
                         "in kilometres and in Earths (needs the star match for the scale)."),
              dict(id="compass", label="Compass", type="check", default=True,
                   title="Celestial north and east, and the direction to the zenith, in a corner."),
              dict(id="scale", label="Scale bar", type="check", default=True,
-                  title="A 500 000 km bar and the Earth at the same scale."),
+                  title="A bar in kilometres (500 000 km, longer on a wide field) and the Earth at the same scale."),
              dict(id="info", label="Facts", type="check", default=True,
                   title="Date, mid-totality time, the Sun's altitude, the site's coordinates, and how north was found."),
              dict(id="turn", label="Turn", type="select", default="none",
@@ -166,6 +268,8 @@ CATALOGUE = [
              dict(id="size", label="Lettering", type="select", default="1",
                   values=[["0.8", "small"], ["1", "normal"], ["1.3", "large"]],
                   title="The size of the lettering relative to the picture."),
+             dict(id="observer", label="Observer", type="text", default="", adv=True,
+                  title="Optional: a name printed with the facts, for example yours. Empty: nothing is printed."),
              SOCIAL_OPT,
              SAFE_OPT,
              FILES_OPT,
@@ -221,6 +325,7 @@ BASIC = {
     "activity": ["view", "pace", "scale", "grain"],
     "film": ["aspect", "safe", "rotate", "pace"],
     "sound": ["turn", "aspect", "safe", "rotate"],
+    "statsheet": ["sheet", "site", "fmt"],
 }
 
 
@@ -245,7 +350,7 @@ def _entries():
     return list(CATALOGUE) + [
         dict(id="activity", title="Corona in motion", group="motion", out="GIF + MP4",
              desc="The brackets of a repeated set as a loop, steadied on the corona, every bracket through the "
-                  "app's partial convolution (the same masks and weights for all) on mid grey, the Moon one flat "
+                  "app's streamer sharpening (the same masks and weights for all) on mid grey, the Moon one flat "
                   "disc: loops, blobs and waves that moved between the brackets move. Needs the stacking mode "
                   "'HDR per bracket'.",
              options=list(_act.OPTIONS)),
@@ -258,7 +363,24 @@ def _entries():
              desc="A line sweeps once around the Sun; the brightness along it, relative to the median corona at the "
                   "same distance, is the loudness of one note per distance: low near the limb, high far out. "
                   "Streamers sound, gaps go quiet, prominences ring a bell. Nothing but the picture's numbers.",
-             options=list(_sound.OPTIONS))]
+             options=list(_sound.OPTIONS)),
+        dict(id="statsheet", title="Statistics sheet", group="picture", out="JPG/PNG",
+             desc="Your eclipse on one sheet, made from your own frames: the picture with the largest prominences "
+                  "enlarged and their heights, the Sun's edge unrolled, the Moon over the Sun at mid-totality "
+                  "with the times of the contacts, the Sun's place in the sky and your exposures. An A4 page for "
+                  "print, a 9:16 story, or 4:5 slides for a carousel. The Statistics tab shows the same figures "
+                  "to explore.",
+             options=[
+                 dict(id="sheet", label="Sheet", type="select", default="a4",
+                      values=[["a4", "A4 page (2480 \u00d7 3508)"], ["story", "Story 9:16 (1080 \u00d7 1920)"],
+                              ["post", "Post slides 4:5 (1080 \u00d7 1350)"]],
+                      title="A4: everything on one page, for print. Story: the picture with the prominences and "
+                            "the Moon over the Sun. Post slides: one topic per slide, written as several files."),
+                 dict(id="site", label="Site's coordinates", type="check", default=True,
+                      title="Off: the sheet leaves out the latitude and longitude of your observing site."),
+                 dict(id="fmt", label="File", type="select", default="jpg",
+                      values=[["jpg", "JPG"], ["png", "PNG"]]),
+             ])]
 
 
 def entry(kind):
@@ -276,7 +398,7 @@ def catalogue(wd, folder, have_layers):
     for g in entries():
         e = dict(g, ready=bool(have_layers), coming=False)
         if not have_layers:
-            e["why"] = "needs a result (tab 2)"
+            e["why"] = "needs a result: Start in 2 Processing"
         elif g["id"] == "activity":
             from .activity import available
             n = len(available(wd))
@@ -290,6 +412,8 @@ def catalogue(wd, folder, have_layers):
                 else:
                     e["ready"] = False
                     e["why"] = NEEDS_RERUN
+        elif g["id"] == "statsheet":
+            e["why"] = ""
         elif not solved:
             e["why"] = ("no star match: angles from image up, radii in Moon radii"
                         if g["id"] != "poster" else "no star match: angles from image up")
@@ -676,6 +800,44 @@ def context(wd, folder, geo, scale=1.0, north="solar", manual_cw=None, offset_de
         if st.get("class") == "star" and c:
             stars.append(dict(x=float(st["x"]) / s, y=float(st["y"]) / s, mag=c.get("mag"),
                               name=(c.get("name") or c.get("label") or "")))
+    # A CONFIRMED COMET (comets.py) rides with the stars: marked and named
+    # like one, in gold, and first in line for a free place for its name
+    try:
+        from . import comets as _cm
+        for c in _cm.confirmed(wd):
+            stars.append(dict(x=float(c["x"]) / s, y=float(c["y"]) / s, mag=None, comet=True,
+                              name=("Comet " + str(c.get("name") or "")).strip()))
+    except Exception:
+        pass
+    skymap = _sky_map(sj, cat, geo, s)
+    # THE KREUTZ SUNGRAZERS' PATH (kreutz.py, 2026-11-29): when a confirmed
+    # comet lies on it, the curve of the family nearest to the comet, as sky
+    # places (RA, Dec) from far out to the Sun. It is the path computed for
+    # the date, not bent through the comet.
+    comet_path = None
+    try:
+        from . import comets as _cm, kreutz as _kr
+        cc = next((c for c in _cm.confirmed(wd) if (c.get("kreutz") or {}).get("on_path") and "east_deg" in c), None)
+        if cc is not None and skymap:
+            JDk = _cm._jd(wd)
+            if JDk is None:
+                JDk = _cm._jd_of_date(_cm._set_date(wd, cat))
+            tr = _kr.path_for(JDk, cc["east_deg"], cc["north_deg"]) if JDk is not None else None
+            if tr is not None:
+                # the curve's offsets are from the Sun of its own computation: set on the Sun of the star match
+                comet_path = ((skymap["ra0"] + tr[:, 1] / math.cos(math.radians(skymap["de0"]))).tolist(),
+                              (skymap["de0"] + tr[:, 2]).tolist())
+    except Exception:
+        comet_path = None
+    # ... and so does a planet with a signal at its computed place
+    # (planets.py), in white
+    try:
+        from . import planets as _pl
+        for p_ in _pl.in_frame(wd, folder):
+            stars.append(dict(x=float(p_["x"]) / s, y=float(p_["y"]) / s, mag=None, planet=True,
+                              name=str(p_["name"])))
+    except Exception:
+        pass
     site = {}
     try:
         from . import observer as _ob
@@ -695,7 +857,7 @@ def context(wd, folder, geo, scale=1.0, north="solar", manual_cw=None, offset_de
             north_cel = (o_sol["zero_cw"] + o_sol.get("sgn", 1) * _pm.p_angle(JD)) % 360.0
         except Exception:
             north_cel = None
-    return dict(wd=wd, cy=cy, cx=cx, R=R, Rm=Rm, Rs=Rs, o=o, unit=o["unit"], solved=solved, cat=cat,
+    return dict(comet_path=comet_path, skymap=skymap, wd=wd, cy=cy, cx=cx, R=R, Rm=Rm, Rs=Rs, o=o, unit=o["unit"], solved=solved, cat=cat,
                 stars=stars, site=site, JD=JD, date=date, scale=s, turned=0.0,
                 north_solar_cw=(o_sol["zero_cw"] if o_sol["origin"] == "solar" else None),
                 north_cel_cw=north_cel,
@@ -1131,6 +1293,14 @@ def reframe(rgb, ctx, turn="none", frame="as", fy=0.5):
         if 0 <= x < ow and 0 <= y < oh:
             stars.append(dict(st, x=x, y=y))
     c2["stars"] = stars
+    if ctx.get("skymap"):
+        # the map follows: its place of the Sun moves with the centre, its two directions turn
+        m, ct, sn = ctx["skymap"], math.cos(t), math.sin(t)
+        ax, ay = np.array(m["ax"], float), np.array(m["ay"], float)
+        ax[0], ay[0] = ax[0] - cx, ay[0] - cy
+        nx, ny = ax * ct + ay * sn, ay * ct - ax * sn
+        nx[0], ny[0] = nx[0] + c2["cx"], ny[0] + c2["cy"]
+        c2["skymap"] = dict(m, ax=[float(q) for q in nx], ay=[float(q) for q in ny])
     return out.astype(np.float32), c2
 
 
@@ -1154,6 +1324,33 @@ def overlay(rgb, ctx, v):
     d = Draw(ov)
     white = (255, 255, 255)
     unit = _unit(ctx)
+    # WHERE THE LETTERING STANDS (2026-11-27): every text drawn before the
+    # stars is noted with its box, so that a star's name is only written where
+    # nothing else stands (see the stars further down, which are drawn last)
+    taken = []
+    _text0, _tracked0 = d.text, d.tracked
+
+    def _text_rec(xy, text, *a_, **k_):
+        try:
+            taken.append(d.textbbox(xy, str(text).replace(SUN, "O"), font=k_.get("font"),
+                                    anchor=k_.get("anchor"), stroke_width=int(k_.get("stroke_width", 0) or 0)))
+        except Exception:
+            pass
+        return _text0(xy, text, *a_, **k_)
+
+    def _tracked_rec(xy, text, *a_, **k_):
+        try:
+            f_ = k_.get("font")
+            w_ = d.tracked_w(text, f_, k_.get("track", 0.14))
+            an_ = k_.get("anchor", "la")
+            xa = xy[0] - (w_ / 2.0 if an_[0] == "m" else (w_ if an_[0] == "r" else 0.0))
+            sz_ = float(getattr(f_, "size", 12))
+            ya = xy[1] - (sz_ * 0.5 if an_[1] == "m" else (sz_ if an_[1] in "sbd" else 0.0))
+            taken.append((xa, ya, xa + w_, ya + sz_ * 1.2))
+        except Exception:
+            pass
+        return _tracked0(xy, text, *a_, **k_)
+    d.text, d.tracked = _text_rec, _tracked_rec
     # the largest ring that fits the frame (in a safe zone: inside it, with
     # room for the ring's labels; the reel's column of buttons is left out of
     # this, or the ring would shrink to a third)
@@ -1211,8 +1408,13 @@ def overlay(rgb, ctx, v):
             _prom_callouts(d, ctx, find_prominences(None, ctx, strip, th_s, rr_s), fs, lw, lambda pa, r: _pt(ctx, pa, r))
         except Exception:
             pass
-    if v["stars"]:
+    def _draw_stars():
+        # THE STARS LAST, AND ONLY WHERE THERE IS ROOM (2026-11-27). A
+        # wide-field picture with 98 catalogue stars wrote their names over
+        # each other, over the facts and over the compass.
+        _named, _why = [], []
         rs = max(3, G / 230.0)
+        CM = 1.9                            # a comet's ring over a star's
         f_st, f_mag = _serif(fs * 1.12), _font(fs * 0.95)
         circles = [(RR, 2)] if (v["paring"] and RR > 1.3) else []
         circles += [(r_, 1) for r_ in (1.5, 2.0, 2.5) if v["rings"] and r_ + 0.1 <= rmax]
@@ -1222,6 +1424,23 @@ def overlay(rgb, ctx, v):
             # solid angle ring counts twice a dashed radius ring
             ds = [math.hypot(xx - cx, yy - cy) / Rs for xx in (x0, x1) for yy in (yc - fs * 0.7, yc + fs * 0.7)]
             return sum(w_ for c_, w_ in circles if min(ds) < c_ < max(ds))
+        # RING AND NAME TOGETHER, THE BRIGHTEST FIRST (2026-11-28). Until now
+        # every star got its ring first and the names came after, left or
+        # right only, and any star's ring could block any name. On a
+        # wide-field picture 13 of 110 rings stayed without a name, the
+        # brightest star of the field among them, shut in between the rings
+        # of two faint neighbours -- and a ring without a name only raises
+        # the question what it is. Now the stars are taken from the brightest
+        # down, and each gets its ring and its name in one step: the name
+        # beside the ring (the side that crosses fewer drawn circles first),
+        # else on the other side, above or below, then the name without its
+        # brightness in the same places; first where no other star's place is
+        # covered, then where only drawn ones are spared. It may not touch other
+        # lettering, a name already written or the ring of a brighter star.
+        # A star whose name finds no room is not marked; a comet or a planet
+        # always is.
+        _big = lambda st_: CM if (st_.get("comet") or st_.get("planet")) else 1     # noqa: E731
+        shown = []
         for st in ctx["stars"]:
             x, y = st["x"], st["y"]
             if not (0 <= x < W and 0 <= y < H):
@@ -1230,24 +1449,94 @@ def overlay(rgb, ctx, v):
                 continue                    # under the app's lettering: its name would be too
             if v.get("_social") and (y > H - s_bot - fs * 13 or (x < fs * 14 + s_left and y < fs * 14 + s_top)):
                 continue                    # a small frame: the corners hold the compass, scale and facts
-            d.ellipse([x - rs, y - rs, x + rs, y + rs], outline=(140, 200, 255, 230), width=lw)
+            shown.append(st)
+        marks = []                          # rings drawn so far
+        rings_all = [(st["x"] - rs * _big(st), st["y"] - rs * _big(st), st["x"] + rs * _big(st), st["y"] + rs * _big(st))
+                     for st in shown]
+        pad = fs * 0.3
+
+        def free(box, own, spare):
+            # spare: also keep clear of the places of the fainter stars, so
+            # they can still be marked; without it only of what is drawn
+            x0_, y0_, x1_, y1_ = box[0] - pad, box[1] - pad, box[2] + pad, box[3] + pad
+            if x0_ < 0 or y0_ < 0 or x1_ > W or y1_ > H:
+                return False
+            for q in taken:
+                if x0_ < q[2] and x1_ > q[0] and y0_ < q[3] and y1_ > q[1]:
+                    return False
+            for j_, q in (enumerate(rings_all) if spare else enumerate(marks)):
+                if (not spare or j_ != own) and box[0] < q[2] and box[2] > q[0] and box[1] < q[3] and box[3] > q[1]:
+                    return False
+            return True
+        order = sorted(range(len(shown)),
+                       key=lambda i_: (-99.0 if shown[i_].get("comet") else -98.0 if shown[i_].get("planet") else
+                                       float(shown[i_]["mag"]) if shown[i_].get("mag") is not None else 99.0))
+        for i_ in order:
+            st = shown[i_]
+            x, y = st["x"], st["y"]
+            special = bool(st.get("comet") or st.get("planet"))
+            rr_ = rs * _big(st)
+            ring = (x - rr_, y - rr_, x + rr_, y + rr_)
+            if any(ring[2] > q[0] and ring[0] < q[2] and ring[3] > q[1] and ring[1] < q[3] for q in taken):
+                _why.append((st["name"].strip(), st.get("mag"), "under lettering"))
+                continue                    # its circle would stand on lettering or on a brighter star's name
             # the name as a thing on the sky (italic), its brightness as a figure
             nm = st["name"].strip()
             mag = f"{float(st['mag']):.1f} mag" if st.get("mag") is not None else ""
             wn = _text_w(d, nm, f_st)
             wl = wn + (fs * 0.6 + _text_w(d, mag, f_mag) if mag else 0)
-            c_l = crosses(x - rs * 1.6 - wl, x - rs * 1.6, y) + (10 if x - rs * 1.6 - wl < fs else 0)
-            c_r = crosses(x + rs * 1.6, x + rs * 1.6 + wl, y) + (10 if x + rs * 1.6 + wl > W - fs else 0)
-            on_left = c_l <= c_r
-            x0 = x - rs * 1.6 - wl if on_left else x + rs * 1.6
-            d.text((x0, y), nm, fill=(170, 215, 255, 240), font=f_st, anchor="lm", **halo)
+            ro_ = rs * 1.6 * _big(st)
+            c_l = crosses(x - ro_ - wl, x - ro_, y) + (10 if x - ro_ - wl < fs else 0)
+            c_r = crosses(x + ro_, x + ro_ + wl, y) + (10 if x + ro_ + wl > W - fs else 0)
+            def _places(w_):
+                c_ = [(x - ro_ - w_, y) if on_left else (x + ro_, y)
+                      for on_left in ((True, False) if c_l <= c_r else (False, True))]
+                return c_ + [(x - w_ / 2.0, y - ro_ - fs * 0.9), (x - w_ / 2.0, y + ro_ + fs * 0.9)]
+            cands = _places(wl)
+            spot = None
+            # first a place that leaves every other star its own, then one
+            # that only keeps clear of what is drawn; each with the
+            # brightness, then with the name alone
+            for spare in (True, False):
+                for w_ in ((wl, wn) if mag else (wl,)):
+                    spot = next(((x0, yc) for x0, yc in _places(w_)
+                                 if free((x0, yc - fs * 0.8, x0 + w_, yc + fs * 0.8), i_, spare)), None)
+                    if spot is not None:
+                        if w_ != wl:
+                            mag, wl = "", wn
+                        break
+                if spot is not None:
+                    break
+            if spot is None:
+                if not special:
+                    _why.append((nm, st.get("mag"), "no room"))
+                    continue                # no room for its name: not marked
+                spot = cands[0]
+            x0, yc = spot
+            if st.get("comet"):
+                d.ellipse(list(ring), outline=GOLD + (215,), width=lw)
+            elif st.get("planet"):
+                d.ellipse(list(ring), outline=(236, 236, 236, 215), width=lw)
+            else:
+                d.ellipse(list(ring), outline=(140, 200, 255, 98), width=lw)   # as the names
+            marks.append(ring)
+            # 0.43 of the first strength (2026-11-27, half, then 15 % less): with many stars the names
+            # must not compete with the picture and the other lettering
+            d.text((x0, yc), nm, fill=((GOLD + (235,)) if st.get("comet") else
+                                       (236, 236, 236, 235) if st.get("planet") else (170, 215, 255, 102)),
+                   font=f_st, anchor="lm", **halo)
             if mag:
-                d.text((x0 + wn + fs * 0.6, y), mag, fill=(170, 215, 255, 200), font=f_mag, anchor="lm", **halo)
+                d.text((x0 + wn + fs * 0.6, yc), mag, fill=(170, 215, 255, 85), font=f_mag, anchor="lm", **halo)
+            taken.append((x0, yc - fs * 0.8, x0 + wl, yc + fs * 0.8))
+            _named.append(nm)
+        global LAST_STAR_MARKS
+        LAST_STAR_MARKS = (len(_named), len(shown), _why)      # marked, in the frame, left out and why (for the tests)
     if v["compass"] and ctx["solved"]:
         cat = ctx["cat"]
         L = G / 29.0 if not v.get("_social") else fs * 3.4
         bx, by = max(L * 2.0, s_left + L * 1.7), max(L * 2.0, s_top + L * 1.7)
         d.ellipse([bx - L * 1.3, by - L * 1.3, bx + L * 1.3, by + L * 1.3], outline=white + (55,), width=lw)
+        taken.append((bx - L * 1.3, by - L * 1.3, bx + L * 1.3, by + L * 1.3))
 
         def arrow(a_cw, col, lab, dash=False, lab_r=1.24):
             a = math.radians(a_cw)
@@ -1282,13 +1571,19 @@ def overlay(rgb, ctx, v):
             while bar > W * 0.28 and bar_km > 50000:
                 bar_km /= 2
                 bar = bar_km * km_px
+            # a wide field: 500 000 km is a few px, the "0" and the figure
+            # ran into each other (2026-11-27); the bar doubles until it is
+            # long enough to read
+            while bar < W * 0.08 and bar_km < 8.0e6:
+                bar_km *= 2
+                bar = bar_km * km_px
             er = EARTH_DIAM_KM / 2 * km_px
             d.text((x0, y0 - fs * 3.5),
                    f"1 {unit} = 695 700 km = {Rs * ctx['scale']:.0f} px \u00b7 "
                    f"{float(ctx['cat']['arcsec_per_px']):.2f}\u2033/px", fill=(205, 205, 205, 230),
                    font=_font(fs), anchor="lm")
             if v.get("proms", True):
-                d.text((x0, y0 - fs * 5.3), "Prominence heights are measured from the Moon\u2019s edge.",
+                d.text((x0, y0 - fs * 5.3), "Prominence heights are measured from the Sun\u2019s surface.",
                        fill=(190, 190, 190, 230), font=_serif(fs), anchor="lm")
             d.line([(x0, y0), (x0 + bar, y0)], fill=white + (230,), width=lw + 1)
             for kk in range(6):
@@ -1301,7 +1596,7 @@ def overlay(rgb, ctx, v):
             _wt = _text_w(d, f"1 {unit} = 695 700 km = {Rs * ctx['scale']:.0f} px \u00b7 "
                              f"{float(ctx['cat']['arcsec_per_px']):.2f}\u2033/px", _font(fs))
             if v.get("proms", True):
-                _wt = max(_wt, _text_w(d, "Prominence heights are measured from the Moon\u2019s edge.", _serif(fs)))
+                _wt = max(_wt, _text_w(d, "Prominence heights are measured from the Sun\u2019s surface.", _serif(fs)))
             sc_box = (x0, y0 - fs * (6.0 if v.get("proms", True) else 4.2), max(ex + er + fs * 2.5, x0 + _wt),
                       y0 + fs * 2.4)
             d.ellipse([ex - er, ey - er, ex + er, ey + er], fill=(120, 170, 255, 255))
@@ -1316,6 +1611,10 @@ def overlay(rgb, ctx, v):
     if v["info"]:
         # the title block, bottom right: what, when, then the facts
         lines = _facts(ctx)[1:]
+        # the observer's name, when one was typed on the card (never from the data)
+        _obs = " ".join(str(v.get("observer") or "").split())[:60]
+        if _obs:
+            lines.insert(0, "Observer: " + _obs)
         fn = _font(fs * 1.02)
         lh = fs * 1.7
         tx = W - max(G / 50.0, s_right)
@@ -1334,6 +1633,204 @@ def overlay(rgb, ctx, v):
         yb_ = _plate_title(d, tx, ty, fs, ctx, align="r", deck=False, big=2.2)
         for i, t in enumerate(lines):
             d.text((tx, yb_ + i * lh), t, fill=(215, 215, 215, 235), font=fn, anchor="ra")
+    if sc_box is not None:
+        taken.append(tuple(sc_box))
+    sky_lines, _sky_line = [], None
+    if ctx.get("skymap") and (v.get("grid") or v.get("constlines") or v.get("ecliptic")
+                              or (v.get("cometpath", True) and ctx.get("comet_path"))):
+        # LINES OF THE SKY (2026-11-29): the coordinate grid, the constellation
+        # figures, the ecliptic and a comet family's path, through the map of
+        # the sky in the picture (_sky_map). They stop at the angle ring (or
+        # 1.5 radii without one) and at the picture's edge, and leave every
+        # star's and comet's ring and all lettering free: a line may not lie
+        # on a star or run through a name. In two steps: the lines' own labels
+        # are set before the stars are named (a star's name keeps clear of
+        # them), the lines are drawn after (they keep clear of the names).
+        stop = (RR + 0.12 if (v["paring"] and RR > 1.3) else 1.5) * Rs
+        mg = fs * 1.5
+        rs_ = max(3, G / 230.0)
+        keep_out = [(st["x"], st["y"], rs_ * (1.9 if (st.get("comet") or st.get("planet")) else 1.0) + 2 * lw)
+                    for st in ctx["stars"]]
+        kx_, ky_, kr_ = (np.array([q[i_] for q in keep_out], float) for i_ in range(3))
+        m_ = ctx["skymap"]
+        deg_px = 1.0 / math.sqrt(abs(m_["ax"][1] * m_["ay"][2] - m_["ax"][2] * m_["ay"][1]))      # degrees a pixel
+        reach = math.hypot(W, H) * deg_px                # no place of the picture is farther from the Sun
+
+        def _free(x, y, own=None):
+            a_ = (x >= mg) & (x <= W - mg) & (y >= mg) & (y <= H - mg) & (np.hypot(x - cx, y - cy) >= stop)
+            if len(kx_):
+                a_ &= (np.hypot(x[:, None] - kx_[None, :], y[:, None] - ky_[None, :]) >= kr_[None, :]).all(1)
+            boxes = [q[:4] for q in taken if q is not own]
+            if boxes:
+                # ... and no line through lettering (the boxes noted so far, a
+                # little padded; not the line's own label, which stands beside it)
+                bx_ = np.array(boxes, float)
+                pad = fs * 0.2
+                a_ &= ~((x[:, None] > bx_[None, :, 0] - pad) & (x[:, None] < bx_[None, :, 2] + pad)
+                        & (y[:, None] > bx_[None, :, 1] - pad) & (y[:, None] < bx_[None, :, 3] + pad)).any(1)
+            return a_
+
+        def _sky_line(x, y, fill, dash=None, gap=None, width=None, own=None, draw=False):
+            """A polyline through picture points; with dash and gap (px) a
+            broken line. First call (draw=False): nothing is drawn, the line
+            is noted for later and the ends of its free runs come back,
+            [(x, y, x_inward, y_inward), ...], for a label. Drawn (draw=True)
+            once the stars' names stand, where it is free then."""
+            x, y = np.asarray(x, float), np.asarray(y, float)
+            if not draw:
+                sky_lines.append([x, y, fill, dash, gap, width, None])
+            if len(x) < 2:
+                return []
+            # points every few pixels along the line
+            seg = np.hypot(np.diff(x), np.diff(y))
+            far = seg > 4.0 * max(W, H)
+            t_ = np.concatenate([[0.0], np.cumsum(np.where(far, 0.0, seg))])
+            if t_[-1] <= 0:
+                return []
+            n_ = int(min(40000, max(2, t_[-1] / max(1.0, min(fs * 0.12, (dash or 1e9) / 4.0)))))
+            tt = np.linspace(0.0, t_[-1], n_)
+            px, py = np.interp(tt, t_, x), np.interp(tt, t_, y)
+            ok_ = _free(px, py, own)
+            if dash is not None:
+                # the pattern runs with the line's own length, so that a gap at a star does not shift it
+                ok_d = ok_ & (np.mod(tt, dash + gap) < dash)
+            ends, k_ = [], 0
+            while k_ < n_:
+                if not ok_[k_]:
+                    k_ += 1
+                    continue
+                e_ = k_
+                while e_ + 1 < n_ and ok_[e_ + 1]:
+                    e_ += 1
+                # a short piece left over between two names is not drawn
+                if e_ > k_ and draw and tt[e_] - tt[k_] >= min(fs * 3.0, 0.5 * t_[-1]):
+                    if dash is None:
+                        d.line(list(zip(px[k_:e_ + 1].tolist(), py[k_:e_ + 1].tolist())), fill=fill, width=width or lw)
+                    else:
+                        a_ = k_
+                        while a_ <= e_:
+                            if not ok_d[a_]:
+                                a_ += 1
+                                continue
+                            b_ = a_
+                            while b_ + 1 <= e_ and ok_d[b_ + 1]:
+                                b_ += 1
+                            if b_ > a_:
+                                d.line([(px[a_], py[a_]), (px[b_], py[b_])], fill=fill, width=width or lw)
+                            a_ = b_ + 1
+                if e_ > k_:
+                    i_ = min(e_, k_ + max(1, int(fs * 2.0 / max(tt[1] - tt[0], 1e-6))))
+                    o_ = max(k_, e_ - max(1, int(fs * 2.0 / max(tt[1] - tt[0], 1e-6))))
+                    ends += [(px[k_], py[k_], px[i_], py[i_]), (px[e_], py[e_], px[o_], py[o_])]
+                k_ = e_ + 1
+            return ends
+
+        def _edge_label(ends, text, fill, size=0.85, pick=None):
+            """The text at a run's end near the picture's edge, beside the
+            line and a little way in; only where no other lettering stands."""
+            f_ = _font(fs * size)
+            at_edge = [e_ for e_ in ends if min(e_[0] - mg, W - mg - e_[0], e_[1] - mg, H - mg - e_[1]) < fs * 0.6]
+            for x0_, y0_, x1_, y1_ in sorted(at_edge, key=pick or (lambda e_: 0)):
+                L_ = math.hypot(x1_ - x0_, y1_ - y0_) or 1.0
+                ux, uy = (x1_ - x0_) / L_, (y1_ - y0_) / L_
+                nx_, ny_ = (uy, -ux) if -ux < 0 or (ux == 0 and uy > 0) else (-uy, ux)       # the side that points up
+                # the text's box beside the line, clear of it whatever the line's slope:
+                # moved off the line by the box's own reach across it, and in from the edge by its reach along it
+                try:
+                    b0 = d.textbbox((0, 0), text, font=f_, anchor="mm")
+                except Exception:
+                    continue
+                w_, h_ = b0[2] - b0[0], b0[3] - b0[1]
+                on_, ou_ = abs(nx_) * w_ / 2 + abs(ny_) * h_ / 2 + fs * 0.35, abs(ux) * w_ / 2 + abs(uy) * h_ / 2 + fs * 0.5
+                tx_, ty_, an_ = x0_ + ux * ou_ + nx_ * on_, y0_ + uy * ou_ + ny_ * on_, "mm"
+                bb = d.textbbox((tx_, ty_), text, font=f_, anchor=an_)
+                if bb[0] < mg * 0.5 or bb[2] > W - mg * 0.5 or bb[1] < mg * 0.5 or bb[3] > H - mg * 0.5:
+                    continue
+                pd = fs * 0.4
+                if any(bb[2] + pd > q[0] and bb[0] - pd < q[2] and bb[3] + pd > q[1] and bb[1] - pd < q[3] for q in taken):
+                    continue
+                n0 = len(taken)
+                d.text((tx_, ty_), text, fill=fill, font=f_, anchor=an_, **halo)
+                if sky_lines and len(taken) > n0:
+                    sky_lines[-1][6] = taken[-1]         # the line just noted: this is its own label
+                return True
+            return False
+
+        if v.get("grid"):
+            # right ascension and declination (J2000). The step: about six
+            # lines across the picture's longer side.
+            want = max(W, H) * deg_px / 6.0
+            dstep = next((q for q in GRID_DEC_STEPS if q >= want / 1.5), GRID_DEC_STEPS[-1])
+            cd0 = max(0.05, math.cos(math.radians(m_["de0"])))
+            rstep = next((q for q in GRID_RA_STEPS_MIN if q * 0.25 * cd0 >= want / 1.5), GRID_RA_STEPS_MIN[-1])
+            g_line, g_text = (150, 175, 205, 46), (170, 195, 225, 130)
+            de_lo, de_hi = max(-89.0, m_["de0"] - reach), min(89.0, m_["de0"] + reach)
+            ra_half = min(180.0, reach / max(0.05, math.cos(math.radians(max(abs(de_lo), abs(de_hi))))))
+            for kq in range(int(math.ceil(de_lo / dstep)), int(math.floor(de_hi / dstep)) + 1):
+                dq = kq * dstep
+                x_, y_, ok_ = _sky_xy(ctx, m_["ra0"] + np.linspace(-ra_half, ra_half, 241), np.full(241, dq))
+                if ok_.all():
+                    am = abs(dq) * 60.0
+                    txt = ("+" if dq > 0 else "\u2212" if dq < 0 else "") + "%d\u00b0" % int(am // 60 + 1e-9) + \
+                          ("" if dstep >= 1 else " %02d\u2032" % int(round(am % 60)))
+                    _edge_label(_sky_line(x_, y_, g_line), txt, g_text, pick=lambda e_: e_[0])
+            rq = rstep * 0.25                                # the step in degrees of right ascension
+            for kq in range(int(math.ceil((m_["ra0"] - ra_half) / rq)), int(math.floor((m_["ra0"] + ra_half) / rq)) + 1):
+                aq = kq * rq
+                x_, y_, ok_ = _sky_xy(ctx, np.full(121, aq), np.linspace(de_lo, de_hi, 121))
+                if ok_.all():
+                    sec = int(round((aq % 360.0) * 240.0)) % 86400
+                    txt = "%dh %02dm" % (sec // 3600, sec % 3600 // 60) + ("" if rstep >= 1 else " %02ds" % (sec % 60))
+                    _edge_label(_sky_line(x_, y_, g_line), txt, g_text, pick=lambda e_: e_[1])
+        if v.get("constlines"):
+            # the constellation figures: each line stops short of its two stars
+            try:
+                from . import skyview as _sv
+                a1, d1, a2, d2 = _sv.constellation_segments()
+                xa, ya, oka = _sky_xy(ctx, a1, d1)
+                xb, yb, okb = _sky_xy(ctx, a2, d2)
+                short = rs_ * 1.6
+                for q_ in np.nonzero(oka & okb & (np.maximum(xa, xb) > 0) & (np.minimum(xa, xb) < W)
+                                     & (np.maximum(ya, yb) > 0) & (np.minimum(ya, yb) < H))[0]:
+                    L_ = math.hypot(xb[q_] - xa[q_], yb[q_] - ya[q_])
+                    if L_ > 2.5 * short:
+                        f_ = short / L_
+                        _sky_line([xa[q_] + (xb[q_] - xa[q_]) * f_, xb[q_] - (xb[q_] - xa[q_]) * f_],
+                                  [ya[q_] + (yb[q_] - ya[q_]) * f_, yb[q_] - (yb[q_] - ya[q_]) * f_], (140, 200, 255, 62))
+            except Exception:
+                pass
+        if v.get("ecliptic"):
+            # the great circle through the Sun along the ecliptic of J2000
+            # (the Sun's latitude in it is a few arc seconds, carried along)
+            try:
+                from . import skyview as _sv
+                ce_, se_ = math.cos(_sv.EPS_J2000), math.sin(_sv.EPS_J2000)
+                a0_, d0_ = math.radians(m_["ra0"]), math.radians(m_["de0"])
+                v0 = (math.cos(d0_) * math.cos(a0_), math.cos(d0_) * math.sin(a0_), math.sin(d0_))
+                l0 = math.atan2(v0[1] * ce_ + v0[2] * se_, v0[0])
+                b0 = math.asin(max(-1.0, min(1.0, -v0[1] * se_ + v0[2] * ce_)))
+                tq = np.radians(np.linspace(-min(75.0, reach), min(75.0, reach), 181))
+                lq, bq = l0 + tq, b0 * np.cos(tq)
+                ex, ey, ez = np.cos(bq) * np.cos(lq), np.cos(bq) * np.sin(lq), np.sin(bq)
+                x_, y_, ok_ = _sky_xy(ctx, np.degrees(np.arctan2(ey * ce_ - ez * se_, ex)),
+                                      np.degrees(np.arcsin(np.clip(ey * se_ + ez * ce_, -1.0, 1.0))))
+                if ok_.all():
+                    ends = _sky_line(x_, y_, (236, 222, 160, 120), dash=fs * 1.3, gap=fs * 0.7)
+                    _edge_label(ends, "ecliptic", (236, 222, 160, 190), size=0.9, pick=lambda e_: -e_[0])
+            except Exception:
+                pass
+        if v.get("cometpath", True) and ctx.get("comet_path") and any(st.get("comet") for st in ctx["stars"]):
+            # a comet family's path: dotted, in the comet's gold, named at its
+            # outer end. Only with the comet in the frame: without it the line
+            # would stand for nothing the picture shows.
+            x_, y_, ok_ = _sky_xy(ctx, ctx["comet_path"][0], ctx["comet_path"][1])
+            if ok_.all():
+                ends = _sky_line(x_, y_, GOLD + (150,), dash=fs * 0.28, gap=fs * 0.75)
+                _edge_label(ends[:1], "Kreutz sungrazers\u2019 path", GOLD + (190,), size=0.9)
+    if v["stars"]:
+        _draw_stars()
+    for q in sky_lines:
+        _sky_line(*q, draw=True)
     comp = Image.fromarray(_to8(rgb)).convert("RGBA")
     comp.alpha_composite(ov)
     return comp.convert("RGB"), ov
@@ -1567,6 +2064,58 @@ def _limb_strip(src, ctx, r1):
     return _flat_map(src, ctx, r0, r1, centre="S", width=nt)
 
 
+_SUNGEO = {}
+
+
+def _sun_geometry(ctx):
+    """The Sun at mid-totality in the work frame, as the statistics tab has it
+    (limbcover.coverage: its centre on the Moon's measured track, its radius
+    from the Moon's measured radius and the eclipse elements). Cached per run.
+    None when the run has no eclipse elements."""
+    wd = ctx.get("wd")
+    if not wd:
+        return None
+    try:
+        stamp = os.path.getmtime(os.path.join(wd, "report.json"))
+    except Exception:
+        stamp = 0
+    key = (wd, stamp)
+    if key not in _SUNGEO:
+        try:
+            from . import limbcover as _lc
+            cov = _lc.coverage(wd, os.path.dirname(os.path.abspath(wd)), step_deg=1.0, which="prominence")
+            geo = json.load(open(os.path.join(wd, "geometry.json")))
+            _SUNGEO[key] = dict(dy=float(cov["S"][0]) - float(geo["cy"]), dx=float(cov["S"][1]) - float(geo["cx"]),
+                                Rs=float(cov["Rs"]))
+        except Exception:
+            _SUNGEO[key] = None
+        if len(_SUNGEO) > 8:
+            _SUNGEO.pop(next(iter(_SUNGEO)))
+    return _SUNGEO[key]
+
+
+def sun_height_km(ctx, pa, h):
+    """ONE CONVENTION FOR PROMINENCE HEIGHTS (2026-11-24): from the Sun's
+    surface, as in the statistics tab -- not from the Moon's edge, which lies
+    some 3 % of a solar radius further out (about 20 000 km).
+    pa: the drawing's position angle (as `th` of the strips: the same on the
+    sky in every turned drawing); h: the top above the drawing's Moon edge in
+    its units. The top is put back into the work frame and measured from the
+    Sun's centre against the Sun's radius, both from the Moon's measured track
+    and size; km from the same radius. Without eclipse elements: None."""
+    sg = _sun_geometry(ctx)
+    if sg is None or ctx.get("unit") != "sun":
+        return None
+    sc = float(ctx.get("scale", 1.0))
+    sgn = int(ctx["o"].get("sgn", 1))
+    zero_work = (float(ctx["o"]["zero_cw"]) + float(ctx.get("turned", 0.0) or 0.0)) % 360.0
+    d = (float(ctx["Rm"]) + float(h) * float(ctx["Rs"])) * sc          # Moon centre to the top, work px
+    a_img = math.radians(zero_work - sgn * float(pa))
+    ty, tx = -math.cos(a_img) * d, math.sin(a_img) * d
+    hs = math.hypot(ty - sg["dy"], tx - sg["dx"]) - sg["Rs"]
+    return max(0.0, hs) * KM_PER_RSUN / sg["Rs"]
+
+
 def prominences(strip, th, rr, ctx, sens=5.0):
     """Prominences along the limb, from the strip: red excess (R/G) over a
     running median along the limb, grouped, with height from the outward walk.
@@ -1620,8 +2169,9 @@ def prominences(strip, th, rr, ctx, sens=5.0):
         pa_mid = float(th[(a + (b - a) // 2) % nt])
         width = float((b - a + 1) * 360.0 / nt)
         h = float(max(0.0, rtop - Rm))
+        hk = sun_height_km(ctx, pa_mid, h) if ctx["unit"] == "sun" else None
         out.append(dict(pa=round(pa_mid, 1), width_deg=round(width, 1), height=h,
-                        height_km=(round(h * KM_PER_RSUN / 1000.0) * 1000.0 if ctx["unit"] == "sun" else None),
+                        height_km=(round(hk / 1000.0) * 1000.0 if hk is not None else None),
                         score=round(sc, 1), col=(a + (b - a) // 2) % nt))
     out.sort(key=lambda p: p["pa"])
     return out
@@ -1797,6 +2347,37 @@ def _make(kind, rgb, ctx, geo, wd, folder, opts, v, scale, prog, preview, out_ba
         from . import sound as _sound
         im = _sound.still(rgb, geo, wd, folder, opts, scale=scale)
         return dict(image=im, layer=None, fmt="jpg", info="sound clip still", data={})
+    if kind == "statsheet":
+        from . import stats as _st
+        D, tiles = _st.inputs(wd, folder, "thumb" if preview else "big")
+        out = _st.sheet(D, v["sheet"], wd=wd, picture=rgb, pic_scale=float(scale), thumbs=tiles,
+                        hide_site=not v["site"])
+        ims = out if isinstance(out, list) else [out]
+        extra = []
+        im = ims[0]
+        if len(ims) > 1 and preview:
+            # the card shows the slides side by side
+            gap = 24
+            im = Image.new("RGB", (sum(i_.width for i_ in ims) + gap * (len(ims) - 1), ims[0].height), (20, 22, 26))
+            x_ = 0
+            for i_ in ims:
+                im.paste(i_, (x_, 0))
+                x_ += i_.width + gap
+        elif len(ims) > 1 and out_base:
+            for k_, i_ in enumerate(ims[1:], 2):
+                fn = f"{out_base}_slide{k_}." + ("png" if v["fmt"] == "png" else "jpg")
+                n_ = 1
+                while os.path.exists(fn):
+                    n_ += 1
+                    fn = f"{out_base}_slide{k_}_{n_}." + ("png" if v["fmt"] == "png" else "jpg")
+                if v["fmt"] == "png":
+                    i_.save(fn, "PNG")
+                else:
+                    i_.save(fn, "JPEG", quality=94, subsampling=0)
+                extra.append(fn)
+        return dict(image=im, layer=None, fmt=v["fmt"], data={}, extra_paths=extra,
+                    dpi=((300, 300) if v["sheet"] == "a4" else None),
+                    info=f"statistics sheet ({v['sheet']}), {len(ims)} file{'s' if len(ims) > 1 else ''}")
     if kind == "activity":
         from . import activity as _act
         im, extra, info = _act.make(wd, geo, folder, dict(v, _look=(opts or {}).get("_look") or {},
@@ -1819,7 +2400,8 @@ def write(result, base):
     if fmt == "png":
         result["image"].save(p, "PNG", optimize=False)
     else:
-        result["image"].save(p, "JPEG", quality=93, subsampling=0)
+        result["image"].save(p, "JPEG", quality=93, subsampling=0,
+                             **({"dpi": result["dpi"]} if result.get("dpi") else {}))
     paths.append(p)
     stem = base + (f"_{k}" if k else "")
     if result.get("layer") is not None:

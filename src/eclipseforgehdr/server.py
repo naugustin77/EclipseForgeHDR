@@ -68,13 +68,43 @@ def _gui_html():
     return open(os.path.join(here, "gui.html"), encoding="utf-8").read()
 
 
+def _stamp_now():
+    """The date of the code as it lies on disk: the frozen app's program
+    file, or the newest of the package's own files."""
+    import sys
+    try:
+        if getattr(sys, "frozen", False):
+            return int(os.path.getmtime(sys.executable))
+        d = os.path.dirname(os.path.abspath(__file__))
+        return int(max(os.path.getmtime(os.path.join(d, f)) for f in os.listdir(d)
+                       if f.endswith((".py", ".html"))))
+    except Exception:
+        return 0
+
+
+# WHICH BUILD THIS SERVER IS (2026-11-28), taken once, when it starts. The
+# page is read from disk on every load, the code is not: an app left open
+# while a new one was installed went on serving the NEW page with its OLD
+# code, and a change that needed both seemed not to have happened. The page
+# now compares the page's date with this one and says so (gui.html); the
+# app's launcher refuses to open a window on an older server.
+_BUILD_STAMP = _stamp_now()
+
+
 @app.get("/")
 def index():
     # CROSS-ORIGIN ISOLATION (2026-10-16): the two headers let the page use
     # shared memory, which the preview's worker pool needs (gui.html, POOL).
     # Everything the page loads comes from this server, so nothing is blocked.
     from flask import Response
-    r = Response(_gui_html(), mimetype="text/html")
+    _html = _gui_html()
+    try:        # the page's own date, for the comparison with the server's build
+        _pd = int(os.path.getmtime(os.path.join(os.path.dirname(__file__), "gui.html")))
+        _html = _html.replace("</head>", f'<meta name="efhdr-page-date" content="{_pd}">\n</head>', 1)
+    except Exception:
+        pass
+    r = Response(_html, mimetype="text/html")
+    r.headers["Cache-Control"] = "no-store"      # the page is never taken from a stored copy
     r.headers["Cross-Origin-Opener-Policy"] = "same-origin"
     r.headers["Cross-Origin-Embedder-Policy"] = "require-corp"
     return r
@@ -100,7 +130,9 @@ def version():
     # gets the folder (and the finished result, or the running job) back
     return jsonify({"version": __version__, "app": APP_NAME, "lab": LAB,
                     "folder": STATE.get("folder"), "ready": STATE.get("layers") is not None,
-                    "busy": bool(_busy())})
+                    "busy": bool(_busy()),
+                    # the code this server runs, and the code on disk now
+                    "build": _BUILD_STAMP, "build_on_disk": _stamp_now()})
 
 
 # ---------- file browser ----------
@@ -195,6 +227,24 @@ def browse():
                     "here_raws": len(list_raws(path)) if kind == "dir" else 0})
 
 
+_JPEG_EXTS = (".jpg", ".jpeg", ".heic", ".heif", ".png")
+
+
+def _jpeg_count(folder):
+    """Pictures in the folder that are not raw data (JPEG, HEIC, PNG): they
+    cannot be merged, and a folder of only these needs a word why."""
+    try:
+        return sum(1 for n in os.listdir(folder) if os.path.splitext(n)[1].lower() in _JPEG_EXTS)
+    except OSError:
+        return 0
+
+
+JPEG_WHY = ("JPEG, HEIC and PNG pictures cannot be merged: the camera has already bent their brightness "
+            "(a tone curve), cut the bright end and thrown away most of the steps between. A merge needs the "
+            "sensor's own numbers: raw files (on a phone: DNG or ProRAW). The next eclipse: set the camera to raw "
+            "(or raw + JPEG).")
+
+
 @app.post("/api/folder")
 def set_folder():
     _b = _busy()
@@ -270,7 +320,7 @@ def set_folder():
                 cand.append(n)
     except OSError:
         pass
-    return jsonify({"ok": True, "folder": folder, "raw_count": len(raws),
+    return jsonify({"ok": True, "folder": folder, "raw_count": len(raws), "jpeg_count": _jpeg_count(folder),
                     "cached": cached, "flat_dir": fd,
                     "flat_count": len(list_raws(fd)) if fd else 0,
                     "bias_dir": bd,
@@ -531,7 +581,9 @@ def checklist():
         ex_txt = lambda t: (f"{t:g} s" if t >= 1 else f"1/{round(1 / t):g} s")
         # 1. the bracket
         if len(lights) < 3:
-            add("missing", "Corona frames", f"{len(lights)} frame(s) found; at least 3 are needed", {"field": "folder"})
+            nj = _jpeg_count(f)
+            add("missing", "Corona frames", f"{len(lights)} frame(s) found; at least 3 are needed"
+                + (f". {nj} JPEG, HEIC or PNG pictures here: {JPEG_WHY}" if nj else ""), {"field": "folder"})
         else:
             br = (f"{tl.get('n_brackets')} repeated brackets" if tl.get("repeated") else "one bracket")
             add("ok", "Corona frames", f"{len(lights)} frames, {len(exps)} exposure(s)"
@@ -828,7 +880,13 @@ def _star_summary(ly):
                    ra=_c(c, "ra"), dec=_c(c, "dec"),
                    r=c.get("r"), z=c.get("z"), confirmed=c.get("confirmed", ""))
               for c in m.get("stars", []) if c.get("class") == "star"]
-        return {"catalogue": m.get("catalogue") or {}, "stars": st,
+        try:                   # planets with a signal at their computed place (planets.py)
+            from . import planets as _pl
+            _plan = [dict(x=p["x"], y=p["y"], name=p["name"], mag=p["mag"], sepDeg=p["sep_deg"], r=p["r"])
+                     for p in _pl.in_frame(ly.wd)]
+        except Exception:
+            _plan = []
+        return {"catalogue": m.get("catalogue") or {}, "stars": st, "planets": _plan,
                 "streamers": m.get("streamers") or [], "shape": m.get("shape"), "moon": m.get("moon"),
                 "unconfirmed": sum(1 for c in m.get("stars", []) if c.get("class") == "unconfirmed")}
     except Exception:
@@ -848,6 +906,29 @@ def _build_stars(wd, prog):
         if getattr(prog, "cancelled", False):
             raise
         prog.log(f"[warn] star search skipped ({_e})", None)
+    try:                       # fuzzy patches that are no star (comets.py)
+        from . import comets as _cm
+        _cm.load(wd, prog)
+    except Exception as _e:
+        if getattr(prog, "cancelled", False):
+            raise
+        prog.log(f"[warn] comet search skipped ({_e})", None)
+
+
+def _comet_list(ly):
+    """The comet candidates with the user's answers, for the page: place on
+    the preview grid (cy, cx, half) and on the full picture (y, x)."""
+    try:
+        from . import comets as _cm
+        q = ly.prev_decim
+        return [dict(id=c["id"], y=c["y"], x=c["x"], cy=(c["y"] - (q - 1) / 2.0) / q,
+                     cx=(c["x"] - (q - 1) / 2.0) / q, half=max(c["half_px"] / q, 1.0),
+                     r=c.get("r"), sepDeg=c.get("sep_deg"), eastDeg=c.get("east_deg"),
+                     northDeg=c.get("north_deg"), status=c["status"], name=c.get("name", ""),
+                     known=c.get("known", ""), kreutz=c.get("kreutz") or None)
+                for c in _cm.listing(ly.wd)]
+    except Exception:
+        return []
 
 
 def _site_changed(wd):
@@ -927,6 +1008,678 @@ def _camera_gps(folder):
         out = None
     _GPS_CACHE[folder] = out
     return out
+
+
+# THE PLAN TAB'S CLOUD STATISTICS (cloudstats.py, lab 2026-11-29): past cloud
+# along a coming eclipse's path, from a file the app carries. No connection
+# needed; the three calls only read that file.
+@app.get("/api/plan/cloud")
+def get_plan_cloud():
+    """Which eclipses have cloud statistics, and for one of them the fixed
+    choices (days, years), the statistics' titles and texts, the colours and
+    the credit line."""
+    from . import cloudstats as _cs
+    dates = _cs.available()
+    d = (request.args.get("date") or "")[:10] or (dates[0] if dates else "")
+    ch = _cs.choices(d) if d in dates else None
+    from . import weatherstats as _ws
+    titles = {k: {"title": v[0], "text": v[1]} for k, v in _cs.TITLES.items()}
+    if ch and _ws.load(d) is not None:       # the weather medians as map layers beside the cloud
+        ch = dict(ch, stats=list(ch["stats"]) + list(_ws.MAP_STATS), weather_stats=list(_ws.MAP_STATS))
+        titles.update({k: {"title": v[0], "text": v[1]} for k, v in _ws.MAP_TITLES.items()})
+    return jsonify({"ok": True, "dates": dates, "date": d, "choices": ch,
+                    "titles": titles,
+                    "share_words": _cs.SHARE_WORDS, "cover_words": _cs.COVER_WORDS, "colours": _cs.COLOURS,
+                    "credit": _cs.CREDIT, "limits": _cs.LIMITS})
+
+
+@app.get("/api/plan/cloudmap")
+def get_plan_cloudmap():
+    """One statistic as a grid for the map: whole percent in a byte per cell
+    (255 = beyond the corridor), rows north to south, base64."""
+    import base64 as _b64
+    from . import cloudstats as _cs
+    d = (request.args.get("date") or "")[:10]
+    try:
+        days = request.args.get("days")
+        stat = request.args.get("stat") or "clear"
+        from . import weatherstats as _ws
+        if stat in _ws.MAP_STATS:
+            m = _ws.stat_map(d, stat, None if days in (None, "") else int(days), request.args.get("years") or None)
+            if m:
+                m.update(day_first=-m["days"], day_last=m["days"])
+        else:
+            m = _cs.stat_map(d, stat, None if days in (None, "") else int(days), request.args.get("years") or None)
+    except (TypeError, ValueError, KeyError):
+        m = None
+    if m is None:
+        return jsonify({"ok": False, "error": "no statistics for this choice"}), 404
+    g = m["grid"]
+    b = np.full(g.shape, 255, np.uint8)
+    ok = np.isfinite(g)
+    lo, hi = (m["lo"], m["hi"]) if "lo" in m else (0.0, 100.0)     # weather: its value on the map's scale, 0 to 100
+    b[ok] = np.clip(np.rint((g[ok] - lo) / (hi - lo) * 100.0), 0, 100).astype(np.uint8)
+    step = abs(float(m["lat"][1] - m["lat"][0]))
+    return jsonify({"ok": True, "date": d, "stat": m["stat"], "days": m["days"], "years_choice": m["years_choice"],
+                    "years": [m["years"][0], m["years"][-1]], "n_years": len(m["years"]), "n_days": m["n_days"],
+                    "lo": lo, "hi": hi, "unit": m.get("unit", "%"), "weather": "lo" in m,
+                    "day_first": m["day_first"], "day_last": m["day_last"], "ny": int(g.shape[0]), "nx": int(g.shape[1]),
+                    "lat0": float(m["lat"][0]), "lon0": float(m["lon"][0]), "step": step,
+                    "data": _b64.b64encode(b.tobytes()).decode("ascii")})
+
+
+@app.get("/api/plan/cloudplace")
+def get_plan_cloudplace():
+    """The record of one place: its cell, the statistics for the choice and
+    the cloud on each day of each year at the time of day of mid-eclipse."""
+    from . import cloudstats as _cs
+    d = (request.args.get("date") or "")[:10]
+    try:
+        lat = float(request.args.get("lat")); lon = float(request.args.get("lon"))
+        days = request.args.get("days")
+        p = _cs.at_place(d, lat, (lon + 540.0) % 360.0 - 180.0, None if days in (None, "") else int(days),
+                         request.args.get("years") or None)
+    except (TypeError, ValueError):
+        return jsonify({"ok": False, "error": "bad position"}), 400
+    if p is None:
+        return jsonify({"ok": False, "error": "no cloud statistics at this place: it lies more than 250 km from the path"})
+    return jsonify({"ok": True, **p})
+
+
+@app.route("/api/plan/camera", methods=["GET", "POST"])
+def plan_camera():
+    """Camera and exposure for the picked place (planexpo.py). GET: the
+    table for a lens, a sensor, an f-number and an ISO; with a stack loaded
+    and `stack=1`, from that stack's own counts. POST: remembers the typed
+    values (camera.json in the user's planning folder); GET without a focal
+    length gives them back."""
+    from . import cloudstats as _cs, planexpo as _px, eclipses as _ec
+    fp = os.path.join(_cs.USER_DIR, "camera.json")
+    if request.method == "POST":
+        try:
+            os.makedirs(_cs.USER_DIR, exist_ok=True)
+            json.dump(request.get_json(force=True, silent=True) or {}, open(fp, "w"), indent=1)
+            return jsonify({"ok": True})
+        except Exception as e:
+            return jsonify({"ok": False, "error": str(e)})
+    q = request.args
+    f_ = STATE.get("folder")
+    prof = None
+    if f_:
+        try:
+            prof = _px.stack_profile(workdir(f_), f_)
+        except Exception:
+            prof = None
+    stack = None if not prof else {k: prof.get(k) for k in ("camera", "lens", "focal_mm", "f_number", "iso", "sun_alt",
+                                                             "offset_stops", "offset_spread", "inner_head", "scale_arcsec_px")}
+    if f_:
+        try:
+            su = _px.stack_setup(workdir(f_), f_)
+        except Exception:
+            su = None
+        if su:
+            stack = dict(stack or {}, setup=su)
+    if not q.get("focal") and q.get("all") != "1":
+        try:
+            saved = json.load(open(fp))
+        except Exception:
+            saved = None
+        return jsonify({"ok": True, "saved": saved, "stack": stack})
+    d = (q.get("date") or "")[:10]
+    try:
+        st = _px.site(d, float(q["lat"]), float(q["lon"]), _plan_h(q))
+    except (TypeError, ValueError, KeyError):
+        st = None
+    if st is None:
+        return jsonify({"ok": False, "error": "pick a place on the map first"})
+    if st["sun_alt"] <= 0:
+        return jsonify({"ok": False, "error": "the Sun is not above the horizon here at mid-eclipse"})
+    use = prof if (prof and q.get("stack", "1") != "0") else None
+    if q.get("all") == "1":                  # every saved set-up at this place, in short
+        rows = []
+        for s_ in _plan_setups():
+            try:
+                r = _px.plan(s_, st, use, full=False)
+                rows.append(dict(id=s_.get("id"), name=s_.get("name"), focal=s_.get("focal"), f=s_.get("f"), iso=s_.get("iso"),
+                                 tracked=r["tracked"], field=[r["optics"]["field_w_deg"], r["optics"]["field_h_deg"]],
+                                 labels=r["bracket"]["labels"], sets=r["bracket"]["sets"], step=r["bracket"]["step"]))
+            except Exception:
+                continue
+        return jsonify({"ok": True, "rows": rows, "totality_s": st["totality_s"]})
+    try:
+        out = _px.plan(q, st, use)
+    except ValueError:
+        return jsonify({"ok": False, "error": "bad values"}), 400
+    out["stack"] = stack
+    try:
+        out["in_frame"] = _px.in_frame(st, out["optics"], float(q["lat"]), float(q["lon"]))
+    except Exception:
+        out["in_frame"] = None
+    return jsonify(out)
+
+
+def _plan_h(q):
+    """The place's height above sea level in metres, as the Plan tab sends it
+    (h=...); 0 when not given. Kept between -500 m and 9000 m."""
+    try:
+        return max(-500.0, min(9000.0, float(q.get("h") or 0.0)))
+    except (TypeError, ValueError, AttributeError):
+        return 0.0
+
+
+def _plan_runs(q):
+    """The runs of every saved set-up at the picked place, and of the typed
+    values when they are none of the saved ones (plantime.py). Returns
+    (loc, st, rows) or an error text."""
+    from . import planexpo as _px, plantime as _pt, eclipses as _ec
+    d = (q.get("date") or "")[:10]
+    try:
+        lat, lon = float(q["lat"]), float(q["lon"])
+        loc = _ec.local(d, lat, lon, _plan_h(q))
+        st = _px.site(d, lat, lon, _plan_h(q))
+    except Exception:
+        return "pick a place on the map first"
+    if st is None or st["sun_alt"] <= 0:
+        return "the Sun is not above the horizon here at mid-eclipse"
+    try:
+        every = max(10.0, float(str(q.get("every") or "5").replace(",", ".")) * 60.0)
+    except ValueError:
+        every = _pt.PARTIAL_EVERY_S
+    keys = ("focal", "sw", "sh", "pw", "f", "iso", "gap", "cap", "blur", "step", "tracked", "lenr", "bkt", "bstart", "bn", "bstep", "banchor",
+            "oshort", "olong", "ostep")
+    sets_ = [dict(s_) for s_ in _plan_setups()]
+    if q.get("focal"):
+        typed = {k: str(q.get(k, "")).replace(",", ".") for k in keys}
+
+        def same(a_, b_):
+            mode = str(a_.get("bkt") or "proposed")
+            for k in keys:
+                if (k.startswith("o") and k in ("oshort", "olong", "ostep") and mode != "own") or \
+                        (k in ("bstart", "bn", "bstep", "banchor") and mode != "camera"):
+                    continue                 # the fields of a bracket mode not in use
+                if k == "bkt" and str(b_.get(k) or "proposed") == mode:
+                    continue
+                x, y = str(a_.get(k, "")).replace(",", "."), str(b_.get(k, "")).replace(",", ".")
+                try:
+                    if abs(float(x) - float(y)) > 1e-6:
+                        return False
+                except ValueError:
+                    if x != y:
+                        return False
+            return True
+        if not any(same(typed, s_) for s_ in sets_):
+            sets_.insert(0, dict(q.to_dict(), name="as typed", id=0))
+    rows = []
+    for s_ in sets_:
+        try:
+            p_ = dict(s_, nd=q.get("nd") or s_.get("nd") or 5.0)
+            pl = _px.plan(p_, st, None, full=False)
+            ph = _px.phases(pl["bracket"]["f_number"], pl["bracket"]["iso"], st["sun_alt"], nd=_px._f(p_, "nd", 5.0))
+            r = _pt.run(loc, pl, s_.get("name"), _px._f(s_, "gap", 1.0), 2.0 if str(s_.get("lenr")) in ("1", "True", "true") else 1.0,
+                        every, phases=ph)
+            r.update(id=s_.get("id"), focal=_px._f(s_, "focal"))
+            try:                             # the picture's megapixels, for the card's space and speed
+                pw_, sw_, sh_ = _px._f(s_, "pw"), _px._f(s_, "sw"), _px._f(s_, "sh")
+                r["mp"] = round(pw_ * round(pw_ * sh_ / sw_) / 1e6, 2) if pw_ and sw_ and sh_ else None
+            except Exception:
+                r["mp"] = None
+            rows.append(r)
+        except Exception:
+            continue
+    return loc, st, rows
+
+
+@app.get("/api/plan/run")
+def plan_run():
+    """The eclipse at the picked place on the clock: the contacts, and for
+    each set-up the bracket's sets in totality and the partial phases'
+    frames (plantime.py)."""
+    from . import plantime as _pt
+    got = _plan_runs(request.args)
+    if isinstance(got, str):
+        return jsonify({"ok": False, "error": got})
+    loc, st, rows = got
+    return jsonify({"ok": True, "contacts": _pt.contacts(loc), "total": bool(loc.get("total")), "totality_s": st["totality_s"],
+                    "rows": rows, "keep_s": _pt.KEEP_S, "filter_s": _pt.FILTER_S})
+
+
+@app.get("/api/plan/dayplan")
+def plan_dayplan():
+    """THE ECLIPSE DAY PLAN (dayplan.py): every saved set-up at the picked
+    place on two printable A4 pages (white paper), written as a PDF into
+    the planning folder. Takes the camera query of /api/plan/run, the local
+    UTC offset (off=), the place's name (pname=) and the eclipse's name
+    (ename=). preview=1 gives the first page as a PNG instead."""
+    import re, time as _time
+    from . import plantime as _pt, dayplan as _dp, cloudstats as _cs, weatherstats as _ws
+    q = request.args
+    got = _plan_runs(q)
+    if isinstance(got, str):
+        return jsonify({"ok": False, "error": got})
+    loc, st, rows = got
+    try:
+        lat, lon = float(q["lat"]), float(q["lon"])
+        off = float(q.get("off") or 0.0)
+    except (KeyError, TypeError, ValueError):
+        return jsonify({"ok": False, "error": "bad place"}), 400
+    d = (q.get("date") or "")[:10]
+    sky = wx = None
+    try:
+        sky = _cs.at_place(d, lat, (lon + 540.0) % 360.0 - 180.0, None, None)
+        sky = (sky or {}).get("stats") or sky
+    except Exception:
+        sky = None
+    try:
+        wx = _ws.at_place(d, lat, (lon + 540.0) % 360.0 - 180.0, None, None)
+    except Exception:
+        wx = None
+    D = _dp.build(d, lat, lon, _plan_h(q), off, rows, _pt.contacts(loc), st["totality_s"], _pt.KEEP_S, _pt.FILTER_S,
+                  place_name=str(q.get("pname") or "")[:60], eclipse_name=str(q.get("ename") or "")[:90], sky=sky, weather=wx)
+    pages = _dp.render(D)
+    if q.get("preview"):
+        i = max(0, min(len(pages) - 1, int(q.get("page") or 1) - 1))
+        buf = io.BytesIO(); pages[i].save(buf, "PNG"); buf.seek(0)
+        return send_file(buf, mimetype="image/png")
+    os.makedirs(_cs.OUT_DIR, exist_ok=True)
+    safe = re.sub(r"[^A-Za-z0-9._-]+", "_", (str(q.get("pname") or "") or f"{lat:.2f}_{lon:.2f}")).strip("_")[:40] or "place"
+    fp = os.path.join(_cs.OUT_DIR, f"dayplan_{d}_{safe}_{_time.strftime('%Y%m%d-%H%M%S')}.pdf")
+    _dp.save_pdf(pages, fp)
+    return jsonify({"ok": True, "path": fp, "cameras": len(rows), "events": len(D["events"])})
+
+
+@app.get("/api/plan/horizon")
+def plan_horizon():
+    """THE HORIZON AT A PLACE (terrain.py) and the Sun's way across the sky
+    from C1 to C4 there, every minute: for the panorama of the Plan tab.
+    The ground comes from the open Terrain Tiles (fetched like the map
+    tiles, kept on disk)."""
+    from . import terrain as _tr, eclipses as _ec, dayplan as _dp, plantime as _pt
+    q = request.args
+    d = (q.get("date") or "")[:10]
+    try:
+        lat, lon = float(q["lat"]), float(q["lon"])
+    except (KeyError, TypeError, ValueError):
+        return jsonify({"ok": False, "error": "bad place"}), 400
+    h = _plan_h(q)
+    try:
+        H = _tr.horizon(lat, lon, height_m=h or None)
+    except Exception as e:
+        return jsonify({"ok": False, "error": f"the horizon could not be computed ({e})"}), 500
+    if all(a is None for a in H["alt"]):
+        return jsonify({"ok": False, "error": "no terrain tiles could be had (no connection?)", "credit": H["credit"]})
+    track, marks = [], {}
+    try:
+        c = _pt.contacts(_ec.local(d, lat, lon, h))
+        if c.get("c1") is not None:
+            t = c["c1"]
+            while t <= c["c4"] + 1:
+                al, az = _dp.sun_at(d, lat, lon, t)
+                track.append([round(t, 1), round(az, 2), round(al, 2)])
+                t += 60.0
+            for k in ("c1", "c2", "mid", "c3", "c4"):
+                if c.get(k) is not None:
+                    al, az = _dp.sun_at(d, lat, lon, c[k])
+                    marks[k] = [round(c[k], 1), round(az, 2), round(al, 2)]
+    except Exception:
+        pass
+    return jsonify({"ok": True, **H, "track": track, "marks": marks})
+
+
+_CAMERAS = None
+
+
+@app.get("/api/plan/cameras")
+def plan_cameras():
+    """The camera bodies the Plan tab offers (cameras.json, built by
+    tools/cameras/build_camera_list.py from the open camera sensor
+    database): [name, sensor width mm, height mm, pixels wide, high]."""
+    global _CAMERAS
+    if _CAMERAS is None:
+        try:
+            _CAMERAS = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "cameras.json")))
+        except Exception:
+            _CAMERAS = {"cameras": [], "source": ""}
+    return jsonify({"ok": True, **_CAMERAS})
+
+
+@app.get("/api/plan/script")
+def plan_script():
+    """The bracket of one set-up at the picked place as script lines
+    (plantime.script_lines). id: the set-up's number, 0 for the typed values.
+    save=1: also written as a text file into the planning folder."""
+    import re as _re
+    from . import plantime as _pt, cloudstats as _cs, eclipses as _ec
+    q = request.args
+    got = _plan_runs(q)
+    if isinstance(got, str):
+        return jsonify({"ok": False, "error": got})
+    loc, st, rows = got
+    r = next((x for x in rows if str(x.get("id")) == str(q.get("id", "0"))), None)
+    if r is None or not st.get("totality_s") or not r.get("sets") or not r["sets"]["n"]:
+        return jsonify({"ok": False, "error": "no bracket in totality for this set-up here"})
+    d = (q.get("date") or "")[:10]
+    lat, lon = float(q["lat"]), float(q["lon"])
+    tot = st["totality_s"]
+    head = ["%s: corona bracket, %s (%s mm, f/%s, ISO %d)" % (_BRAND_NAME, r.get("name") or "set-up", _pt._num(r.get("focal") or 0), _pt._num(r["f_number"]), round(r["iso"])),
+            "eclipse of %s at %.4f, %.4f: totality %d min %02d s" % (d, lat, lon, int(tot // 60), int(round(tot % 60)) % 60),
+            "%d sets of %d frames, %s to %s; times count from mid-eclipse (MAX)" % (r["sets"]["n"], len(r["ladder"]), r["labels"][0], r["labels"][-1]),
+            "made for this place: elsewhere totality has another length, make the lines anew there"]
+    text = _pt.script_lines(r, tot, q.get("cam") or "CAM1", head)
+    out = {"ok": True, "text": text, "frames": r["frames_totality"]}
+    if q.get("save") == "1":
+        try:
+            os.makedirs(_cs.OUT_DIR, exist_ok=True)
+            nm = _re.sub(r"[^A-Za-z0-9]+", "_", str(r.get("name") or "setup")).strip("_") or "setup"
+            fp = os.path.join(_cs.OUT_DIR, "bracket_%s_%s.txt" % (d, nm))
+            with open(fp, "w", encoding="utf-8") as f:
+                f.write(text)
+            out["path"] = fp
+        except Exception as e:
+            out["save_error"] = str(e)
+    return jsonify(out)
+
+
+@app.post("/api/plan/check")
+def plan_check():
+    """A script made elsewhere, laid on the clock of the picked place and
+    held against this app's numbers (plantime.check, planexpo.suggest)."""
+    import math as _m
+    from . import planexpo as _px, plantime as _pt, eclipses as _ec
+    b = request.get_json(force=True, silent=True) or {}
+    text = str(b.get("text") or "")
+    if not text.strip():
+        return jsonify({"ok": False, "error": "no script"})
+    if len(text) > 2_000_000:
+        return jsonify({"ok": False, "error": "too long for a script"})
+    try:
+        d = str(b.get("date") or "")[:10]
+        lat, lon = float(b["lat"]), float(b["lon"])
+        loc = _ec.local(d, lat, lon, _plan_h(b))
+        st = _px.site(d, lat, lon, _plan_h(b))
+    except Exception:
+        return jsonify({"ok": False, "error": "pick a place on the map first"})
+    c = _pt.contacts(loc)
+    cam = b.get("camera") or {}
+    gap = _px._f(cam, "gap", 1.0)
+    cap = why = None
+    try:                                         # the longest frame for the typed lens: the Moon's motion, drift, the cap typed
+        op = _px.optics(_px._f(cam, "focal"), _px._f(cam, "sw"), _px._f(cam, "sh"), _px._f(cam, "pw"), st["sun_sd"])
+        mo = _px.motion(op["scale_arcsec_px"], st["dec"], st["moon_arcsec_s"])
+        tracked = str(cam.get("tracked", "1")) not in ("0", "False", "false")
+        cap, why = _px.frame_cap(tracked, mo, _px._f(cam, "cap", _px.T_CAP), _px._f(cam, "blur", _px.BLUR_PX))
+    except Exception:
+        cap = _px.T_CAP
+    try:
+        off = float(b.get("utc_offset")) if b.get("utc_offset") is not None else None
+    except (TypeError, ValueError):
+        off = None
+    mags = None
+    if c.get("c1") is not None and c.get("c4") is not None:      # the magnitude through the eclipse, every 10 s, for MAGPRE / MAGPOST
+        ts = [c["c1"] - 30.0 + 10.0 * k for k in range(int((c["c4"] - c["c1"] + 60.0) // 10.0) + 1)]
+        mags = (ts, _ec.magnitude_series(d, lat, lon, [t / 3600.0 for t in ts], _plan_h(b)))
+    rows, loose = _pt.check(text, c, off, gap, cap, mags=mags)
+    alt_ = st.get("sun_alt", 0) if st else 0
+    nd = _px._f(b, "nd", 5.0)
+    for r in rows:
+        st_ = r.pop("settings", [])
+        r["f_number"], r["iso"] = (st_[0] if st_ else (None, None))
+        # the corona bracket against the one this app would propose at the same f-number and ISO, and its step
+        if st_ and alt_ > 0:
+            try:
+                sg = _px.suggest(st_[0][0], st_[0][1], alt_, cap)
+                r["ours"] = [sg["labels"][0], sg["labels"][-1]]
+                fr = r.get("corona_ladder") or []
+                if fr and fr[0] > sg["t_short"] * 1.5:
+                    r["flags"].append(dict(kind="clips", n=1, lines=[], text="shortest corona frame %s: the innermost corona clips; %s would hold it" % (_pt._fmt_s(fr[0]), sg["labels"][0])))
+                if fr and fr[-1] < sg["t_long"] / 1.5:
+                    r["flags"].append(dict(kind="short", n=1, lines=[], text="longest corona frame %s: %s would bring more of the outer corona" % (_pt._fmt_s(fr[-1]), sg["labels"][-1])))
+                if len(fr) > 1:
+                    r["step_check"] = _px.step_check(fr)
+            except Exception:
+                pass
+        # the other phases against the published table (and the partial phases against the computed time)
+        for q in r.get("phases", []):
+            if q["phase"] in ("beads", "chromo", "prom", "diamond", "partial") and len(q["settings"]) == 1 and len(q["shutters"]) == 1 and alt_ > 0:
+                fN, S = q["settings"][0]
+                try:
+                    P_ = _px.phases(fN, S, alt_, nd=nd)
+                    if q["phase"] == "partial":
+                        tt, lab = P_["partial"]["t"], P_["partial"]["label"]
+                    else:
+                        row_ = next(x for x in P_["rows"] if x["key"] == q["phase"])
+                        tt, lab = row_["t"], row_["label"]
+                    q["ours"], q["stops"] = lab, round(_m.log2(q["shutters"][0] / tt), 1)
+                except Exception:
+                    pass
+    return jsonify({"ok": True, "rows": rows, "loose": loose, "cap_s": cap, "gap_s": gap, "total": bool(loc.get("total"))})
+
+
+@app.get("/api/plan/sky")
+def plan_sky():
+    """The sky round the Sun at mid-eclipse from the picked place, for the
+    drawn frame of the Plan tab: the Sun, planets and stars with altitude
+    and azimuth, the constellation lines, the ecliptic, the celestial pole,
+    and where the Sun stands from first to fourth contact (a camera that
+    does not follow sees it move)."""
+    import math as _m
+    import numpy as _np
+    from . import planexpo as _px, eclipses as _ec, skyview as _sv, starcat as _sc
+    q = request.args
+    d = (q.get("date") or "")[:10]
+    try:
+        lat, lon = float(q["lat"]), float(q["lon"])
+        loc = _ec.local(d, lat, lon, _plan_h(q))
+        st = _px.site(d, lat, lon, _plan_h(q))
+    except Exception:
+        return jsonify({"ok": False, "error": "pick a place on the map first"})
+    if not st or not st.get("JD"):
+        return jsonify({"ok": False, "error": "no time for this eclipse"})
+    JD = st["JD"]
+    sk = _sv.sky(JD, lat, lon, reach_deg=_sv.FIELD_REACH)
+    sra, sde = _sc.sun_j2000(JD)
+    # fainter stars close to the Sun, for long lenses: [az, alt, mag, name]
+    near = []
+    try:
+        cat = _sc.load_catalogue()
+        ra, de, mag = (_np.asarray(cat[k], float) for k in ("ra", "dec", "mag"))
+        c = _np.sin(_np.radians(de)) * _m.sin(_m.radians(sde)) + _np.cos(_np.radians(de)) * _m.cos(_m.radians(sde)) * _np.cos(_np.radians(ra - sra))
+        ii = _np.nonzero((c >= _m.cos(_m.radians(8.0))) & (mag <= 9.0))[0]
+        if len(ii):
+            alt, az = _sc.altaz_of_date_j2000(ra[ii], de[ii], JD, lat, lon)
+            alt, az = _np.atleast_1d(alt), _np.atleast_1d(az)
+            lab = cat["label"] if "label" in cat else None
+            for k, i in enumerate(ii):
+                near.append([round(float(az[k]), 3), round(float(alt[k]), 3), round(float(mag[i]), 1),
+                             (str(lab[i]) if lab is not None and mag[i] <= 6.5 else "")])
+    except Exception:
+        near = []
+    # the ecliptic round the Sun: a point every 5 degrees of longitude
+    eps = _m.radians(23.4393)
+    lam0 = _m.atan2(_m.sin(_m.radians(sra)) * _m.cos(eps) + _m.tan(_m.radians(sde)) * _m.sin(eps), _m.cos(_m.radians(sra)))
+    ecl = []
+    for k in range(-24, 25):
+        lam = lam0 + _m.radians(5.0 * k)
+        r_ = _m.degrees(_m.atan2(_m.sin(lam) * _m.cos(eps), _m.cos(lam))) % 360.0
+        d_ = _m.degrees(_m.asin(_m.sin(eps) * _m.sin(lam)))
+        al, az = _sc.altaz_of_date_j2000(r_, d_, JD, lat, lon)
+        ecl.append([round(az, 2), round(al, 2)])
+    pal, paz = _sc.altaz_of_date_j2000(0.0, 90.0, JD, lat, lon)
+    # the Sun from first to fourth contact, a point every two minutes
+    track = []
+    if loc.get("c1_ut") is not None and loc.get("c4_ut") is not None:
+        t = loc["c1_ut"]
+        while t <= loc["c4_ut"] + 1e-9:
+            jd = JD + (t - st["mid_ut"]) / 24.0
+            r_, d_ = _sc.sun_j2000(jd)
+            al, az = _sc.altaz_of_date_j2000(r_, d_, jd, lat, lon)
+            track.append([round((t - st["mid_ut"]) * 3600.0, 1), round(az, 3), round(al, 3)])
+            t += 2.0 / 60.0
+    # Where celestial north stands at the Sun, as an angle from "up" (to the zenith), clockwise as
+    # seen in the sky, at the contacts: a camera that follows the Sun on an alt-az mount sees the
+    # sky turn by the difference; on an equatorial mount it does not turn.
+    def north_angle(ut):
+        jd = JD + (ut - st["mid_ut"]) / 24.0
+        r_, d_ = _sc.sun_j2000(jd)
+        al, az = _sc.altaz_of_date_j2000(r_, d_, jd, lat, lon)
+        pa_, pz_ = _sc.altaz_of_date_j2000(0.0, 90.0, jd, lat, lon)
+        def vec(az_, al_):
+            return _np.array([_m.cos(_m.radians(al_)) * _m.sin(_m.radians(az_)), _m.cos(_m.radians(al_)) * _m.cos(_m.radians(az_)), _m.sin(_m.radians(al_))])
+        sv, pv = vec(az, al), vec(pz_, pa_)
+        eu = _np.array([0.0, 0.0, 1.0]) - sv[2] * sv
+        if _np.linalg.norm(eu) < 1e-9:
+            return None
+        eu = eu / _np.linalg.norm(eu)
+        er = _np.cross(sv, eu)
+        pn = pv - float(pv @ sv) * sv
+        return round(_m.degrees(_m.atan2(float(pn @ er), float(pn @ eu))), 2)
+    north = {k: (None if loc.get(k + "_ut") is None else north_angle(loc[k + "_ut"])) for k in ("c1", "c2", "mid", "c3", "c4")}
+    mag_ = float(loc.get("magnitude") or 1.0)
+    return jsonify({"ok": True, "north_angle": north, "sun": sk["sun"], "objects": sk["objects"], "stars": sk["stars"], "lines": sk["lines"], "con_names": sk.get("con_names", []), "near": near,
+                    "ecliptic": ecl, "pole": [round(paz, 2), round(pal, 2)], "track": track, "sun_sd_deg": st["sun_sd"] / 3600.0,
+                    "moon_ratio": (2.0 * mag_ - 1.0) if loc.get("total") else 1.0, "total": bool(loc.get("total")),
+                    "contacts_s": {k: (None if loc.get(k + "_ut") is None else round((loc[k + "_ut"] - st["mid_ut"]) * 3600.0, 1))
+                                   for k in ("c1", "c2", "c3", "c4")}})
+
+
+def _plan_setups_file():
+    from . import cloudstats as _cs
+    return os.path.join(_cs.USER_DIR, "setups.json")
+
+
+def _plan_setups():
+    try:
+        p = json.load(open(_plan_setups_file())).get("setups", [])
+        return [x for x in p if isinstance(x, dict)]
+    except Exception:
+        return []
+
+
+@app.route("/api/plan/setups", methods=["GET", "POST"])
+def plan_setups():
+    """The user's camera set-ups for planning (setups.json in the planning
+    folder): each a name with the typed values of the camera block. POST
+    {"add": {...}} (a set-up of the same name is replaced) or {"remove": id}."""
+    from . import cloudstats as _cs
+    ss = _plan_setups()
+    if request.method == "POST":
+        body = request.get_json(force=True, silent=True) or {}
+        if isinstance(body.get("add"), dict):
+            a = {k: body["add"][k] for k in body["add"] if isinstance(body["add"][k], (str, int, float, bool))}
+            a["name"] = str(a.get("name") or "").strip()[:40]
+            if not a["name"]:
+                return jsonify({"ok": False, "error": "a name is needed"}), 400
+            ss = [x for x in ss if x.get("name") != a["name"]]
+            a["id"] = max([int(x.get("id", 0)) for x in ss] + [0]) + 1
+            ss.append(a)
+        elif body.get("remove") is not None:
+            ss = [x for x in ss if str(x.get("id")) != str(body["remove"])]
+        try:
+            os.makedirs(_cs.USER_DIR, exist_ok=True)
+            json.dump({"setups": ss}, open(_plan_setups_file(), "w"), indent=1)
+        except Exception as e:
+            return jsonify({"ok": False, "error": str(e)})
+    return jsonify({"ok": True, "setups": ss})
+
+
+@app.get("/api/plan/weather")
+def get_plan_weather():
+    """Temperature, humidity and wind in past years at a place (weatherstats.py)."""
+    from . import weatherstats as _ws
+    d = (request.args.get("date") or "")[:10]
+    try:
+        lat = float(request.args.get("lat")); lon = float(request.args.get("lon"))
+        days = request.args.get("days")
+        w = _ws.at_place(d, lat, (lon + 540.0) % 360.0 - 180.0, None if days in (None, "") else int(days),
+                         request.args.get("years") or None)
+    except (TypeError, ValueError):
+        return jsonify({"ok": False, "error": "bad position"}), 400
+    return jsonify({"ok": bool(w), **(w or {})})
+
+
+_PLAN_COAST = {}
+
+
+@app.get("/api/plan/coast")
+def get_plan_coast():
+    """The coast outline carried for an eclipse (coast_<date>.npz, made by
+    tools/coast), for the Plan tab's map without map tiles: two levels of
+    detail, each lon, lat (float32) and the lines' starts (int32), base64."""
+    import base64
+    from . import cloudstats as _cs
+    d = (request.args.get("date") or "")[:10]
+    if d not in _PLAN_COAST:
+        out = None
+        for folder in _cs._dirs():
+            fp = os.path.join(folder, f"coast_{d}.npz")
+            if len(d) == 10 and os.path.exists(fp):
+                try:
+                    z = np.load(fp)
+                    out = dict(ok=True, credit=str(z["credit"]), box=[float(v) for v in z["box"]])
+                    for lv in ("coarse", "fine"):
+                        out[lv] = dict(lon=base64.b64encode(z[lv + "_lon"].astype("<f4").tobytes()).decode(),
+                                       lat=base64.b64encode(z[lv + "_lat"].astype("<f4").tobytes()).decode(),
+                                       start=base64.b64encode(z[lv + "_start"].astype("<i4").tobytes()).decode(),
+                                       km=float(z[lv + "_km"]))
+                except Exception:
+                    out = None
+                break
+        _PLAN_COAST[d] = out
+    return jsonify(_PLAN_COAST[d] or {"ok": False})
+
+
+@app.get("/api/plan/parse")
+def get_plan_parse():
+    """A place from typed coordinates or a map link (planplace.py). A short
+    share link is looked up on the web; everything else is read from the text."""
+    from . import planplace as _pp
+    return jsonify(_pp.parse(request.args.get("text") or ""))
+
+
+def _plan_places_file():
+    from . import cloudstats as _cs
+    return os.path.join(_cs.USER_DIR, "places.json")
+
+
+def _plan_places():
+    try:
+        p = json.load(open(_plan_places_file())).get("places", [])
+        return [x for x in p if isinstance(x, dict)]
+    except Exception:
+        return []
+
+
+@app.route("/api/plan/places", methods=["GET", "POST"])
+def plan_places():
+    """The places saved in the Plan tab (name, eclipse, position, what was
+    read there), kept in the user's own folder, not with any frames. POST
+    {"add": {...}} or {"remove": id}."""
+    import time as _time
+    places = _plan_places()
+    if request.method == "POST":
+        b = request.get_json(silent=True) or {}
+        if isinstance(b.get("add"), dict):
+            a = b["add"]
+            try:
+                rec = {"id": int(_time.time() * 1000), "name": str(a.get("name", "")).strip()[:60] or "Place",
+                       "date": str(a.get("date", ""))[:10], "lat": round(float(a["lat"]), 5), "lon": round(float(a["lon"]), 5),
+                       "total": bool(a.get("total")), "duration_s": float(a.get("duration_s") or 0.0),
+                       "sun_alt": None if a.get("sun_alt") is None else float(a["sun_alt"]),
+                       "mid_local": str(a.get("mid_local", ""))[:12],
+                       "clear": None if a.get("clear") is None else float(a["clear"]),
+                       "below": None if a.get("below") is None else float(a["below"]),
+                       "mean": None if a.get("mean") is None else float(a["mean"]),
+                       "choice": str(a.get("choice", ""))[:80], "h": _plan_h(a)}
+            except (KeyError, TypeError, ValueError):
+                return jsonify({"ok": False, "error": "bad place", "places": places}), 400
+            places.append(rec)
+        elif b.get("remove") is not None:
+            places = [p for p in places if str(p.get("id")) != str(b["remove"])]
+        try:
+            os.makedirs(os.path.dirname(_plan_places_file()), exist_ok=True)
+            json.dump({"places": places}, open(_plan_places_file(), "w"), indent=1)
+        except OSError as e:
+            return jsonify({"ok": False, "error": str(e), "places": places}), 500
+    return jsonify({"ok": True, "places": places})
 
 
 @app.get("/api/eclipses")
@@ -1290,6 +2043,18 @@ def get_eclipsepath():
     return jsonify({"ok": True, **_ec.path(d)})
 
 
+def _shadow_motion(d, lat, lon, h, r):
+    """The Moon's shadow over the ground at a place where it is total
+    (eclipses.shadow_motion), or None."""
+    from . import eclipses as _ec
+    if not r.get("total"):
+        return None
+    try:
+        return _ec.shadow_motion(d, lat, lon, h)
+    except Exception:
+        return None
+
+
 @app.get("/api/eclipselocal")
 def get_eclipselocal():
     """Local circumstances at a clicked place: total or not, duration, the
@@ -1334,7 +2099,7 @@ def get_eclipselocal():
            "c2_ut": _ec.hms(r["c2_ut"]) if r.get("c2_ut") is not None else None,
            "c3_ut": _ec.hms(r["c3_ut"]) if r.get("c3_ut") is not None else None,
            "c2_local": lt(r.get("c2_ut")), "c3_local": lt(r.get("c3_ut")),
-           "utc_offset": off, "offset_from": src}
+           "utc_offset": off, "offset_from": src, "shadow": _shadow_motion(d, lat, lon, h, r)}
     return jsonify(out)
 
 
@@ -1479,6 +2244,7 @@ def start_run():
     despeckle = bool(request.json.get("despeckle", True)) if request.is_json else True
     export_tiers = bool(request.json.get("exportTiers", False)) if request.is_json else False
     tier_linear = bool(request.json.get("tierLinear", False)) if request.is_json else False
+    noise_map = bool(request.json.get("noiseMap", False)) if request.is_json else False
     frames = (request.json.get("frames", "all") if request.is_json else "all")
     if frames not in ("all", "best50", "best"):
         frames = "all"
@@ -1652,7 +2418,7 @@ def start_run():
                         >= getattr(_simple, "SIMPLE_REV", 1)
                         and _cache_ok(o.get("build")))
                 have = all(os.path.exists(os.path.join(wd, f))
-                           for f in ("prom.npy", "prom_rgb.npy", "pellett.npy"))
+                           for f in ("prom.npy", "prom_rgb.npy", "tangential.npy"))
                 if force or not same or not have:
                     if os.path.exists(opts_path):
                         try:
@@ -1718,7 +2484,7 @@ def start_run():
                         # is a MERGE setting; an import has no merge.
                         and _cache_ok(o.get("build")))
                 have = all(os.path.exists(os.path.join(wd, f))
-                           for f in ("prom.npy", "prom_rgb.npy", "pellett.npy"))
+                           for f in ("prom.npy", "prom_rgb.npy", "tangential.npy"))
                 if force or not same or not have:
                     if os.path.exists(opts_path):
                         try:
@@ -1770,6 +2536,9 @@ def start_run():
                            and o.get("frames", "all") == frames
                            and bool(o.get("export_tiers", False)) == export_tiers
                            and bool(o.get("tier_linear", False)) == tier_linear
+                           # the noise map needs the half-stacks: a cache
+                           # without them re-stacks when it is asked for
+                           and (not noise_map or bool(o.get("noise_map", False)))
                            # The merge weight changes the merged data itself, so
                            # it belongs in the key. It was checked on the import
                            # path only, which meant switching Detail/Photometric
@@ -1789,13 +2558,13 @@ def start_run():
                            # a marker file in the raw folder rather than by
                            # anything the page sends, so nothing else here
                            # would notice it appearing or disappearing.
-                           # NOTE the stored value is still "hill"/"scalar",
+                           # NOTE any stored value but "scalar" is the fit,
                            # unchanged by 0.22.86 making the fit the default: a
                            # folder already stacked WITH it compares equal and
                            # keeps its stack, and one stacked without it
                            # correctly re-stacks under the new default.
-                           and (o.get("photometry", "scalar")
-                                == ("hill" if _photometry_requested(
+                           and (("scalar" if o.get("photometry", "scalar") == "scalar" else "linfit")
+                                == ("linfit" if _photometry_requested(
                                         folder, photometry) else "scalar"))
                            # ... and chain vs network, which changes cal[] and
                            # therefore every merged tier. Defaulting the stored
@@ -1836,7 +2605,7 @@ def start_run():
                            and ("short_inputs" not in o
                                 or o.get("short_inputs") == _short_fingerprint(folder)))
             have_all = all(os.path.exists(os.path.join(wd, f))
-                           for f in ("prom.npy", "prom_rgb.npy", "pellett.npy"))
+                           for f in ("prom.npy", "prom_rgb.npy", "tangential.npy"))
             if not force and have_all and not opts_ok:
                 # SAY WHY. A re-stack that nobody asked for costs half an hour
                 # and, without this line, an afternoon of guessing (0.23.9 had
@@ -1847,8 +2616,9 @@ def start_run():
                     _want = {"flat_dir": _fd, "bias_dir": _bd, "dark_dir": _dd,
                              "earthshine": earthshine, "despeckle": despeckle, "frames": frames,
                              "export_tiers": export_tiers, "tier_linear": tier_linear,
+                             "noise_map": noise_map,
                              "feather": feather, "wb_source": wb_source, "demosaic": demosaic_method,
-                             "photometry": ("hill" if _photometry_requested(folder, photometry) else "scalar"),
+                             "photometry": ("linfit" if _photometry_requested(folder, photometry) else "scalar"),
                              "photo_solve": photo_solve, "fnrgf_preset": fnrgf_preset,
                              "stack_combine": stack_combine, "align_filter": align_filter,
                              "bracket_mode": bracket_mode,
@@ -1864,6 +2634,10 @@ def start_run():
                              "prealigned": False,
                              "frames": "all", "intra_subpixel": False, "switches": {}}
                     _diff = []
+                    if o is None:
+                        # no settings record beside finished layers: the last
+                        # stack of this folder was stopped before its end
+                        raise LookupError("no settings record of the last stack; it did not finish")
                     _want.pop("fnrgf_preset", None)
                     for _k, _v in _want.items():
                         _c = o.get(_k, _dflt.get(_k, False if isinstance(_v, bool) else None))
@@ -1880,12 +2654,17 @@ def start_run():
                     if not _cache_ok(o.get("build")):
                         from . import __version__ as _ver
                         _diff.append(f"build: cached {o.get('build')!r}, this is {_ver!r}")
+                    if int(o.get("stack_build", 0) or 0) != int(getattr(_plb, "STACK_BUILD", 0)):
+                        _diff.append(f"stack recipe: cached {o.get('stack_build')!r}, this is "
+                                     f"{getattr(_plb, 'STACK_BUILD', 0)!r} (the way the stack is built changed)")
                     if o.get("inputs") != _input_fingerprint(folder):
                         _diff.append("frames changed (files added, removed or replaced, or switched in the Frames panel)")
                     if "short_inputs" in o and o.get("short_inputs") != _short_fingerprint(folder):
                         _diff.append("short-exposure frames changed")
                     prog.log("re-stacking, cache mismatch: "
                              + ("; ".join(_diff) if _diff else "no key differs (please report)"), None)
+                except LookupError as _e:
+                    prog.log(f"re-stacking: {_e}", None)
                 except Exception as _e:
                     prog.log(f"[odd] re-stacking (cache check failed: {_e})", None)
             if force or not have_all or not opts_ok:
@@ -1902,6 +2681,7 @@ def start_run():
                              earthshine=earthshine, despeckle=despeckle,
                              frames=frames, export_tiers=export_tiers,
                              tier_linear=tier_linear, flat_dir=flat_dir,
+                             noise_map=noise_map,
                              wb_source=wb_source,
                              demosaic_method=demosaic_method,
                              photometry=photometry,
@@ -1958,7 +2738,7 @@ def start_run():
             # SWITCHED OFF: SKIP THIS WHOLE BLOCK, not just the staleness
             # test. Setting _hstale = False here was not enough -- the next
             # branch is `if not _hstale`, which re-derives staleness from
-            # report.json, finds no "hill" entry because the run did not write
+            # report.json, finds no "pconv" entry because the run did not write
             # one, reads its build number as 1, and rebuilds. That is exactly
             # what happened on a run of the reference set: the pipeline reported
             # "partial convolution: OFF" and the masks were then built anyway
@@ -1966,7 +2746,7 @@ def start_run():
             # minutes. Whatever is on disk is also dropped, since it was built
             # on a different merge and nothing downstream could tell.
             if not partialconv:
-                for _hf in ("hill.npy", "hill_log.npy", "hill_sigma.npy"):
+                for _hf in ("pconv.npy", "pconv_log.npy", "pconv_sigma.npy"):
                     _hfp = os.path.join(wd, _hf)
                     if os.path.exists(_hfp):
                         try:
@@ -1977,23 +2757,23 @@ def start_run():
                          "cached masks dropped", None)
                 _hstale = False
             else:
-                _hstale = not os.path.exists(os.path.join(wd, "hill.npy"))
+                _hstale = not os.path.exists(os.path.join(wd, "pconv.npy"))
             if partialconv and not _hstale:
                 # masks built by an older recipe are rebuilt, not reused: the
                 # de-radialisation in 0.22.67 changes what is ON DISK
-                from .detail import HILL_BUILD as _HB
+                from .detail import PCONV_BUILD as _HB
                 try:
                     _rj = json.load(open(os.path.join(wd, "report.json")))
-                    _hj = (_rj.get("hill") or {})
+                    _hj = (_rj.get("pconv") or {})
                     _hstale = int(_hj.get("build", 1)) < _HB
                     # ... and rebuilt when the BASE changed, which the build
-                    # number cannot see: ECLIPSEFORGE_HILL_NODENOISE picks
+                    # number cannot see: ECLIPSEFORGE_PCONV_NODENOISE picks
                     # between the raw and the denoised master, and without this
                     # the second run of an A/B silently reuses the first run's
                     # masks and reports itself as a test.
                     _want = ("denoised" if (
-                        os.environ.get("ECLIPSEFORGE_HILL_DENOISED") == "1"
-                        and os.environ.get("ECLIPSEFORGE_HILL_NODENOISE") != "1")
+                        os.environ.get("ECLIPSEFORGE_PCONV_DENOISED") == "1"
+                        and os.environ.get("ECLIPSEFORGE_PCONV_NODENOISE") != "1")
                         else "raw")
                     if not _hstale and _hj.get("base", "denoised") != _want:
                         _hstale = True
@@ -2002,17 +2782,17 @@ def start_run():
                                  "rebuilding"
                                  % (_hj.get("base", "denoised"), _want), None)
                     # ... and when the radial smoothing factor changed
-                    from .detail import HILL_RADIAL as _HR
-                    _wr = float(os.environ.get("ECLIPSEFORGE_HILL_RADIAL", _HR))
+                    from .detail import PCONV_RADIAL as _HR
+                    _wr = float(os.environ.get("ECLIPSEFORGE_PCONV_RADIAL", _HR))
                     if not _hstale and abs(float(_hj.get("radial", 0.0)) - _wr) > 1e-6:
                         _hstale = True
                         prog.log("partial-convolution masks: "
                                  "radial smoothing %g cached, "
                                  "%g needed: rebuilding"
                                  % (float(_hj.get("radial", 0.0)), _wr), None)
-                    from .detail import HILL_GATE as _HG, HILL_GATE_LEN as _HGL
-                    _wg = (float(os.environ.get("ECLIPSEFORGE_HILL_GATE", _HG)),
-                           float(os.environ.get("ECLIPSEFORGE_HILL_GATE_LEN", _HGL)))
+                    from .detail import PCONV_GATE as _HG, PCONV_GATE_LEN as _HGL
+                    _wg = (float(os.environ.get("ECLIPSEFORGE_PCONV_GATE", _HG)),
+                           float(os.environ.get("ECLIPSEFORGE_PCONV_GATE_LEN", _HGL)))
                     _hg = (float(_hj.get("gate", 0.0)), float(_hj.get("gate_len", 0.0)))
                     if not _hstale and _wr > 0 and (abs(_hg[0] - _wg[0]) > 1e-6 or (
                             _wg[0] > 0 and abs(_hg[1] - _wg[1]) > 1e-6)):
@@ -2027,13 +2807,13 @@ def start_run():
                     prog.log("partial-convolution masks: older recipe cached: "
                              "rebuilding", None)
             if partialconv and _hstale:
-                from .detail import build_hill
-                _hst = build_hill(wd, prog, denoise=denoise)
+                from .detail import build_pconv
+                _hst = build_pconv(wd, prog, denoise=denoise)
                 if _hst:
                     _rp = os.path.join(wd, "report.json")
                     try:
                         _r = json.load(open(_rp)) if os.path.exists(_rp) else {}
-                        _r["hill"] = _hst
+                        _r["pconv"] = _hst
                         json.dump(_r, open(_rp, "w"))
                     except Exception as _e:
                         prog.log(f"[warn] partial-convolution masks built, not recorded in "
@@ -2065,6 +2845,7 @@ def start_run():
                 # a deliberate stop: the message says what to change, no traceback
                 prog.error = str(e)
                 prog.stopped = True
+                prog.stop_fix = getattr(e, "fix", None)
             else:
                 prog.error = f"{e}\n{traceback.format_exc()}"
             prog.done = True
@@ -2103,6 +2884,7 @@ def get_progress():
                     "error": p.error,
                     "cancelled": bool(getattr(p, "cancelled", False)),
                     "stopped": bool(getattr(p, "stopped", False)),
+                    "stopFix": getattr(p, "stop_fix", None) if getattr(p, "stopped", False) else None,
                     "cancelling": bool(getattr(p, "cancel_requested", False)) and not p.done,
                     "elapsed": round(p.elapsed(), 1),
                     "since": round(p.since(), 1),
@@ -2121,7 +2903,7 @@ def cache_state():
         return jsonify({"ok": False, "error": "no folder"}), 400
     wd = workdir(folder)
     out = {"ok": True, "cached": False, "opts": None, "layers_stale": False,
-           "hill_stale": False, "mode": None}
+           "pconv_stale": False, "mode": None}
     _op = os.path.join(wd, "opts.json")
     if os.path.exists(os.path.join(wd, "geometry.json")) and os.path.exists(_op):
         try:
@@ -2153,14 +2935,14 @@ def cache_state():
         except Exception:
             pass
         try:
-            from .detail import HILL_BUILD as _HB
-            if os.path.exists(os.path.join(wd, "hill.npy")):
+            from .detail import PCONV_BUILD as _HB
+            if os.path.exists(os.path.join(wd, "pconv.npy")):
                 _rj = json.load(open(os.path.join(wd, "report.json")))
-                out["hill_stale"] = int(((_rj.get("hill") or {}).get("build", 1))) < _HB
+                out["pconv_stale"] = int(((_rj.get("pconv") or {}).get("build", 1))) < _HB
             else:
-                out["hill_stale"] = True
+                out["pconv_stale"] = True
         except Exception:
-            out["hill_stale"] = True
+            out["pconv_stale"] = True
     return jsonify(out)
 
 
@@ -2202,42 +2984,46 @@ def get_geometry():
                     "profMax": float(getattr(ly, "prof_max", 1.0) or 1.0),
                     "coronaGain": [float(x) for x in ly.corona_gain],
                     "coronaRoverGB": ly.corona_r_over_gb,
-                    "hasHill": bool(getattr(ly, "has_hill", False)),
-                    "nHill": int(getattr(ly, "n_hill", 0)),
-                    "hillScales": [float(x) for x in getattr(ly, "hill_scales", [])],
-                    "hillRms": [float(x) for x in getattr(ly, "hill_rms", [])],
+                    "hasPconv": bool(getattr(ly, "has_pconv", False)),
+                    "nPconv": int(getattr(ly, "n_pconv", 0)),
+                    "pconvScales": [float(x) for x in getattr(ly, "pconv_scales", [])],
+                    "pconvRms": [float(x) for x in getattr(ly, "pconv_rms", [])],
                     # the STRUCTURE rms, which is what render.py normalises the
-                    # gain to since 0.22.84. The page used hillRms (total) until
+                    # gain to since 0.22.84. The page used pconvRms (total) until
                     # 0.23.7: equal on a denoised set, 4x apart on a raw one,
                     # so the export came out 4x stronger than the preview.
-                    "hillRmsStruct": [float(x) for x
-                                      in getattr(ly, "hill_rms_struct", [])],
+                    "pconvRmsStruct": [float(x) for x
+                                      in getattr(ly, "pconv_rms_struct", [])],
                     # 0.23.9: the scale the export actually divides by (render.py,
-                    # Layers.hill_ref / HILL_REF_C). The page must use the same
+                    # Layers.pconv_ref / PCONV_REF_C). The page must use the same
                     # number or the preview and the export part again.
-                    "hillR0": _hill_r0(ly),
-                    "hillLogKBuild": float(getattr(ly, "hill_logk", 6.0)),
-                    "hillResp": [float(x) for x in getattr(ly, "hill_resp", [])],
+                    "pconvR0": _pconv_r0(ly),
+                    "pconvLogKBuild": float(getattr(ly, "pconv_logk", 6.0)),
+                    "pconvResp": [float(x) for x in getattr(ly, "pconv_resp", [])],
                     # the page renders at preview scale, so it needs the same
                     # per-scale threshold correction render(preview=True) uses
-                    "hillPrevAtt": [float(x) for x
-                                    in getattr(ly, "hill_prev_att", [])],
-                    "hasHillSigma": bool(getattr(ly, "has_hill_sigma", False)),
-                    "hillSigmaScale": (
-                        float(np.percentile(np.asarray(ly.prev["hillsigma"],
+                    "pconvPrevAtt": [float(x) for x
+                                    in getattr(ly, "pconv_prev_att", [])],
+                    "hasPconvSigma": bool(getattr(ly, "has_pconv_sigma", False)),
+                    "pconvSigmaScale": (
+                        float(np.percentile(np.asarray(ly.prev["pconvsigma"],
                                                        np.float32), 99.9))
-                        if "hillsigma" in getattr(ly, "prev", {}) else 1.0),
-                    "hillSpan": [_hill_span(ly, i)
-                                 for i in range(int(getattr(ly, "n_hill", 0)))],
+                        if "pconvsigma" in getattr(ly, "prev", {}) else 1.0),
+                    "pconvSpan": [_pconv_span(ly, i)
+                                 for i in range(int(getattr(ly, "n_pconv", 0)))],
                     "decim": ly.prev_decim, "has_contact": ly.has_contact,
                     "contact_peak": float(getattr(ly, "contact_peak", 1.0)),
                     "has_flat": getattr(ly, "has_flat", False),
+                    "has_noise": bool(getattr(ly, "has_noise", False)),
                     "has_promdet": getattr(ly, "has_promdet", False),
                     "hasPromLayer": bool(getattr(ly, "has_promlayer", False)),
                     "hasStars": bool(getattr(ly, "has_stars", False)),
+                    "hasComet": bool(getattr(ly, "has_comet", False)),
+                    "comets": _comet_list(ly),
                     "hasInnerDetail": bool(getattr(ly, "has_inner_detail", False)),
                     "hasBandDetail": bool(getattr(ly, "has_band_detail", False)),
                     "hasBandFine": bool(getattr(ly, "has_band_fine", False)),
+                    "hasThreadDetail": bool(getattr(ly, "has_thread_detail", False)),
                     "nStars": len(getattr(ly, "st_full", []) or []),
                     # per star on the preview grid: centre, gain ring, the
                     # corona's grain there, patch box and colour (stars.overlay)
@@ -2324,6 +3110,96 @@ def earth_force():
     return jsonify({"ok": True, "earthForce": _ml.force_info(ly.wd)})
 
 
+@app.post("/api/copyimage")
+def copy_image():
+    """COPY IMAGE (lab, 2026-11-27): the page's right-click "Copy image" when
+    the window's own clipboard refuses a picture. The body is the PNG; it
+    goes onto this machine's clipboard (clipboard.py). Only a body sent as
+    image/png is taken: another site's page cannot send that here without
+    this server's leave, which it never gives."""
+    if (request.mimetype or "") != "image/png":
+        return jsonify({"ok": False, "error": "not a PNG picture"}), 400
+    from . import clipboard as _cb
+    ok, how = _cb.copy_png(request.get_data(cache=False))
+    return (jsonify({"ok": True, "how": how}) if ok else (jsonify({"ok": False, "error": how}), 400))
+
+
+@app.post("/api/saveimage")
+def save_image():
+    """SAVE IMAGE (lab, 2026-11-28): the second line of the page's right-click
+    menu. The body is the PNG; it is written beside the exports (the output
+    folder of the open folder, or the home folder when none is open) under a
+    name with the time in it, and the page shows where. As for "Copy image",
+    only a body sent as image/png is taken."""
+    import time as _t
+    if (request.mimetype or "") != "image/png":
+        return jsonify({"ok": False, "error": "not a PNG picture"}), 400
+    data = request.get_data(cache=False)
+    if not data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return jsonify({"ok": False, "error": "not a PNG picture"}), 400
+    base = _outdir() or os.path.expanduser("~")
+    stem = "eclipseforge_view_" + _t.strftime("%Y%m%d-%H%M%S")
+    if request.args.get("to") == "plan":             # a plan sheet: into the visible planning folder, named after the place
+        import re as _re
+        from . import cloudstats as _cs
+        base = _cs.OUT_DIR
+        stem = "plan_" + (_re.sub(r"[^A-Za-z0-9.-]+", "_", request.args.get("name", ""))[:60].strip("_") or "sheet") + "_" + _t.strftime("%Y%m%d-%H%M%S")
+    try:
+        os.makedirs(base, exist_ok=True)
+        path = os.path.join(base, stem + ".png")
+        n = 1
+        while os.path.exists(path):
+            n += 1
+            path = os.path.join(base, f"{stem}_{n}.png")
+        with open(path, "wb") as f:
+            f.write(data)
+    except OSError as e:
+        return jsonify({"ok": False, "error": f"could not write the picture ({e})"}), 500
+    return jsonify({"ok": True, "path": path})
+
+
+@app.post("/api/reveal")
+def reveal_file():
+    """SHOW A SAVED FILE in the computer's file browser (lab, 2026-12-01).
+    Only files the app wrote itself: in the planning folder or beside the
+    exports."""
+    import subprocess as _sp
+    import sys as _sys
+    from . import cloudstats as _cs
+    p = os.path.realpath(os.path.expanduser(str((request.json or {}).get("path") or "")))
+    roots = [os.path.realpath(r) for r in (_cs.OUT_DIR, _outdir() or "") if r]
+    if not os.path.exists(p) or not any(p == r or p.startswith(r + os.sep) for r in roots):
+        return jsonify({"ok": False, "error": "not a file the app saved"}), 400
+    try:
+        if _sys.platform == "darwin":
+            _sp.Popen(["open", "-R", p])
+        elif _sys.platform.startswith("win"):
+            _sp.Popen(["explorer", "/select,", p])
+        else:
+            _sp.Popen(["xdg-open", os.path.dirname(p)])
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+    return jsonify({"ok": True})
+
+
+@app.post("/api/comet")
+def comet_answer():
+    """A COMET CANDIDATE ANSWERED (lab, 2026-11-27): the user says whether a
+    fuzzy patch the search found is a comet, and its name. Kept beside the
+    frames (comets.py); nothing is rebuilt."""
+    ly = STATE["layers"]
+    if ly is None:
+        return jsonify({"ok": False, "error": "run the pipeline first"}), 400
+    from . import comets as _cm
+    b = request.json or {}
+    try:
+        _cm.answer(ly.wd, int(b.get("id", -1)), bool(b.get("comet", False)), str(b.get("name", "") or ""))
+    except Exception as _e:
+        return jsonify({"ok": False, "error": f"not recorded ({_e})"}), 400
+    ly.reload_comets()
+    return jsonify({"ok": True, "comets": _comet_list(ly), "hasComet": bool(ly.has_comet)})
+
+
 @app.post("/api/contact")
 def load_contact():
     _b = _busy()
@@ -2362,23 +3238,23 @@ def contact_peak():
     return jsonify({"peak": float(getattr(ly, "contact_peak", 1.0)) if ly is not None else 1.0})
 
 
-def _hill_r0(ly):
+def _pconv_r0(ly):
     """The Amplification slider's divisor, exactly as render.render uses it."""
     try:
-        from .render import HILL_REF_C
-        if (os.environ.get("ECLIPSEFORGE_HILL_OLDNORM") != "1"
-                and float(getattr(ly, "hill_ref", 0.0)) > 0.0):
-            return float(ly.hill_ref) / HILL_REF_C
+        from .render import PCONV_REF_C
+        if (os.environ.get("ECLIPSEFORGE_PCONV_OLDNORM") != "1"
+                and float(getattr(ly, "pconv_ref", 0.0)) > 0.0):
+            return float(ly.pconv_ref) / PCONV_REF_C
     except Exception:
         pass
-    return 0.0          # the page falls back to hillRmsStruct / hillRms
+    return 0.0          # the page falls back to pconvRmsStruct / pconvRms
 
 
-def _hill_span(ly, i, k=8.0):
+def _pconv_span(ly, i, k=8.0):
     """Half-range of the transport encoding for partial-convolution mask i, in its own units.
     8 rms clips a hard prominence edge and nothing else -- measured on the
     reference bracket at 0.02% of coronal pixels on the finest scale."""
-    rms = getattr(ly, "hill_rms", None)
+    rms = getattr(ly, "pconv_rms", None)
     v = float(rms[i]) if rms and i < len(rms) else 0.0
     return max(v, 1e-9) * k
 
@@ -2405,23 +3281,23 @@ def get_layer(name):
         rgb[:, :, 0] = (u >> 8).astype(np.uint8)
         rgb[:, :, 1] = (u & 0xFF).astype(np.uint8)
         img = Image.fromarray(rgb)
-    elif name == "hilllog" or name.startswith("hill"):
+    elif name == "pconvlog" or name.startswith("pconv"):
         # 16-BIT, PACKED, AND SIGNED FOR THE MASKS. These carry the finest
         # structure in the picture; sending them 8-bit would quantise a
         # thousandth-amplitude residual into steps as large as the residual.
         # The masks are symmetric about zero, so they go out mapped from
-        # [-hillSpan*rms, +hillSpan*rms] onto 0..65535 and the page inverts it
+        # [-pconvSpan*rms, +pconvSpan*rms] onto 0..65535 and the page inverts it
         # with the span it is given in the geometry.
-        if name == "hilllog":
+        if name == "pconvlog":
             q = np.clip(arr, 0, 1)
-        elif name == "hillsigma":
+        elif name == "pconvsigma":
             # sigma of im_log; small and positive. Sent over its own 99.9th
             # percentile so the 16 bits are spent where the values are.
             sc = float(np.percentile(np.asarray(arr, np.float32), 99.9)) or 1.0
             q = np.clip(np.asarray(arr, np.float32) / sc, 0.0, 1.0)
         else:
-            i = int(name[4:])
-            sc = _hill_span(ly, i)
+            i = int(name[len("pconv"):])
+            sc = _pconv_span(ly, i)
             q = np.clip(np.asarray(arr, np.float32) / sc, -1.0, 1.0) * 0.5 + 0.5
         u = np.rint(q * 65535.0).astype(np.uint16)
         rgb = np.zeros(u.shape + (3,), np.uint8)
@@ -2450,10 +3326,10 @@ def get_layer(name):
         rgb[:, :, 0] = (u >> 8).astype(np.uint8)
         rgb[:, :, 1] = (u & 0xFF).astype(np.uint8)
         img = Image.fromarray(rgb)
-    elif name in ("indet", "bdet", "bdetf"):
-        # the inner / filament detail layer, signed, over +-SPAN, 16-bit packed
-        from .render import INNER_DETAIL_SPAN, BAND_DETAIL_SPAN
-        _sp = INNER_DETAIL_SPAN if name == "indet" else BAND_DETAIL_SPAN
+    elif name in ("indet", "bdet", "bdetf", "tdet"):
+        # the inner / filament / thread detail layer, signed, over +-SPAN, 16-bit packed
+        from .render import INNER_DETAIL_SPAN, BAND_DETAIL_SPAN, THREAD_DETAIL_SPAN
+        _sp = INNER_DETAIL_SPAN if name == "indet" else (THREAD_DETAIL_SPAN if name == "tdet" else BAND_DETAIL_SPAN)
         q = np.clip(np.asarray(arr, np.float32) / _sp, -1.0, 1.0) * 0.5 + 0.5
         u = np.rint(q * 65535.0).astype(np.uint16)
         rgb = np.zeros(u.shape + (3,), np.uint8)
@@ -2492,7 +3368,7 @@ def get_layer(name):
 #      came from the folder it is being loaded into. See render._LOCAL_KEYS.
 #
 # The file records the version that wrote it because at least one slider has
-# changed meaning: hillGain was renormalised in 0.22.84 and a value from before
+# changed meaning: pconvGain was renormalised in 0.22.84 and a value from before
 # that means something else. The load says so rather than silently obeying.
 _SETTINGS_EXT = ".efsettings.json"
 
@@ -2537,6 +3413,7 @@ _PROCESSING_KEYS = {
     # It is part of the cache check too, so a change re-stacks either way.
     "export_tiers":  ("False",     "exportTiers"),
     "tier_linear":   ("False",     "tierLinear"),
+    "noise_map":     ("False",     "noiseMap"),
 }
 
 
@@ -2619,6 +3496,12 @@ def settings_load():
         return jsonify({"ok": False, "error": f"not readable as JSON ({e})"}), 400
     if not isinstance(doc, dict):
         return jsonify({"ok": False, "error": "not a settings file"}), 400
+    from .oldnames import migrate_keys as _mk
+    if "eclipseforge_settings" in doc:
+        doc["portable"] = _mk(doc.get("portable") or {})
+        doc["local"] = _mk(doc.get("local") or {})
+    else:
+        doc = _mk(doc)
     if "eclipseforge_processing" in doc:
         # a processing file has no render keys: it used to come back as "ok"
         # with every slider reset (audit 2026-10-10)
@@ -2683,7 +3566,7 @@ def settings_load():
                      "check the result rather than trusting it")
     if wrote not in ("?", __version__):
         notes.append(f"written by {wrote}, this is {__version__}")
-        if _older_than(wrote, "0.22.84") and "hillGain" in applied:
+        if _older_than(wrote, "0.22.84") and "pconvGain" in applied:
             notes.append("Amplification was renormalised in 0.22.84 (against "
                          "the mask's structure rather than its total spread), "
                          "so this file's value means something else here — "
@@ -2760,7 +3643,7 @@ def list_exports():
             continue
         base = os.path.basename(img)
         view = "composite"
-        for v in ("_mgn", "_fnrgf", "_nafe", "_inner", "_pellett", "_promgate", "_hill"):
+        for v in ("_mgn", "_fnrgf", "_nafe", "_inner", "_tangential", "_promgate", "_pconv"):
             if v in base:
                 view = v[1:]
         items.append({"file": base, "mtime": st.st_mtime, "size": st.st_size,
@@ -3664,6 +4547,134 @@ def extra_generate():
     STATE["busy"] = t
     t.start()
     return jsonify({"ok": True, "base": base})
+
+
+# ---------------------------------------------------------------- statistics (tab 6, lab 2026-11-23)
+# The tab is a page of cards (statcards.py): one JSON with every figure, the
+# cards' pictures by name, and the finished picture as tab 3 shows it. The
+# sheet for print and social media is the Extras product "statsheet".
+_SIMG = {}
+
+
+def _stats_stamp(wd):
+    from . import statcards as _sc
+    return _sc.run_stamp(wd)
+
+
+@app.get("/api/stats/data")
+def stats_data():
+    from . import statcards as _sc
+    if not STATE.get("folder"):
+        return jsonify({"ok": False, "error": "no folder yet"}), 400
+    wd = workdir(STATE["folder"])
+    if not os.path.exists(os.path.join(wd, "report.json")):
+        return jsonify({"ok": False, "error": "no result yet"}), 400
+    try:
+        return jsonify({"ok": True, "data": _sc.data(wd, STATE["folder"])})
+    except Exception as e:
+        return jsonify({"ok": False, "error": f"statistics: {e}"}), 500
+
+
+@app.get("/api/stats/img/<name>")
+def stats_img(name):
+    from . import statcards as _sc
+    if not STATE.get("folder"):
+        return jsonify({"ok": False, "error": "no folder yet"}), 400
+    wd = workdir(STATE["folder"])
+    key = (STATE["folder"], _stats_stamp(wd), name)
+    if key not in _SIMG:
+        try:
+            im = _sc.image(name, wd, STATE["folder"])
+            b = io.BytesIO()
+            if name.startswith("moon"):
+                im.save(b, "PNG")
+            else:
+                im.convert("RGB").save(b, "JPEG", quality=90)
+        except Exception as e:
+            return jsonify({"ok": False, "error": f"statistics: {e}"}), 500
+        if len(_SIMG) > 40:
+            _SIMG.pop(next(iter(_SIMG)))
+        _SIMG[key] = (b.getvalue(), "image/png" if name.startswith("moon") else "image/jpeg")
+    data, mt = _SIMG[key]
+    return send_file(io.BytesIO(data), mimetype=mt, max_age=0)
+
+
+@app.get("/api/stats/visual")
+def stats_visual():
+    """Which of the user's frames "The Moon crosses the Sun" shows as shot, and
+    where the Sun sits in it (statcards.visual_frame)."""
+    from . import statcards as _sc
+    if not STATE.get("folder"):
+        return jsonify({"ok": False, "error": "no folder yet"}), 400
+    try:
+        v = _sc.visual_frame(workdir(STATE["folder"]), STATE["folder"])
+    except Exception as e:
+        return jsonify({"ok": False, "error": f"statistics: {e}"}), 500
+    if "why" in v:
+        return jsonify({"ok": False, "error": v["why"]})
+    return jsonify({"ok": True, "visual": {k: v[k] for k in v if not k.startswith("_")}})
+
+
+@app.post("/api/stats/picture")
+def stats_picture():
+    """The finished picture as tab 3 shows it (the preview layers), for the
+    cards that draw on it."""
+    import hashlib
+    ly = STATE["layers"]
+    if ly is None:
+        return jsonify({"ok": False, "error": "no result yet"}), 400
+    data = request.json if request.is_json else {}
+    params = dict(data.get("params") or {})
+    key = ("picture", hashlib.sha1(json.dumps([STATE.get("folder"), _stats_stamp(workdir(STATE["folder"])), id(ly), params],
+                                              sort_keys=True,
+                                              default=str).encode()).hexdigest())
+    if key not in _SIMG:
+        try:
+            rgb = render(ly, params, preview=True, view="composite")
+            if rgb.ndim == 2:
+                rgb = np.repeat(rgb[..., None], 3, 2)
+            im = Image.fromarray((np.clip(rgb, 0, 1) * 255 + 0.5).astype(np.uint8))
+            if im.width > 1800:
+                im = im.resize((1800, max(1, int(round(im.height * 1800 / im.width)))), Image.LANCZOS)
+            b = io.BytesIO()
+            im.save(b, "JPEG", quality=90)
+        except Exception as e:
+            return jsonify({"ok": False, "error": f"statistics: {e}"}), 500
+        for k in [k for k in _SIMG if k[0] == "picture"][2:]:
+            _SIMG.pop(k)
+        _SIMG[key] = (b.getvalue(), "image/jpeg")
+    return send_file(io.BytesIO(_SIMG[key][0]), mimetype="image/jpeg", max_age=0)
+
+
+# THE LAYERS' NOISE (lab, 2026-11-23; layernoise.py): the detail layers built
+# on the corona and on the corona plus the measured noise, compared. Needs a
+# run with the noise map; does not touch the run's own layers.
+@app.post("/api/layernoise")
+def layer_noise():
+    _b = _busy()
+    if _b:
+        return jsonify({"ok": False, "error": f"{_b} is still running — wait for it to finish"}), 400
+    if not STATE.get("folder"):
+        return jsonify({"ok": False, "error": "no folder yet"}), 400
+    wd = workdir(STATE["folder"])
+    if not os.path.exists(os.path.join(wd, "noise_lum.npy")):
+        return jsonify({"ok": False, "error": "this run has no noise map: tick 'Measure the noise' in tab 2 and Start"}), 400
+    prog = Progress()
+    STATE["progress"] = prog
+    prog.log("layer noise: the detail layers on the corona with and without the measured noise", 0.01)
+
+    def work():
+        try:
+            from . import layernoise as _ln
+            _ln.run(wd, prog)
+        except Exception as e:
+            prog.error = f"layer noise: {e}"
+        prog.done = True
+
+    t = threading.Thread(target=_heavy(work), daemon=True, name="the layers' noise")
+    STATE["busy"] = t
+    t.start()
+    return jsonify({"ok": True})
 
 
 def main(folder=None, port=None, open_browser=True):

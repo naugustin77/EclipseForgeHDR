@@ -39,7 +39,7 @@ import zipfile
 import numpy as np
 
 _LAYERS = ("mgn", "mgn_fine", "fnrgf", "nafe", "inner", "inner0",
-           "pellett", "promdet", "hdr_lum")
+           "tangential", "promdet", "hdr_lum")
 _THUMB = 512
 
 
