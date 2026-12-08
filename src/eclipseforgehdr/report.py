@@ -437,7 +437,10 @@ def build(stats):
               f"is worse than none: that is what produced a false 0.79 here for "
               f"three releases. A shorter tier at the top of the bracket would "
               f"make it measurable")
-        if "rim_width_px" in aq:
+        if aq.get("rim_unmeasurable"):
+            A("             : disagreement rim not measurable — fewer than three "
+              "unclipped tiers reach the limb")
+        elif "rim_width_px" in aq:
             import math as _m
             A("             : disagreement rim "
               + (f"{aq['rim_width_px']:.0f} px wide just outside the limb"

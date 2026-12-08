@@ -39,7 +39,7 @@ import threading
 
 import numpy as np
 
-SURVEY_BUILD = 9
+SURVEY_BUILD = 10
 
 # The Moon against the Sun during totality, in lunar radii per second: about
 # 0.3-0.55 arcsec/s at the observer against a radius of 930-1000 arcsec.
@@ -61,6 +61,8 @@ SPOT_EXCESS = 0.0008        # ... or this much more than the other frames at the
 SPOT_PEER_S = 3.0           # a shorter exposure this close in time must show the spot too
 SPOT_NEAR_S = 1.5           # frames this close in time to a flagged one go with it
 SPOT_END_S = 8.0            # ... and all frames beyond it, when it is this close to an end of the set
+END_SET_S = 30.0            # a camera setting used only this close to the set's ends: contact frames
+END_SET_FRAC = 0.25         # (and on at most this share of the frames)
 MAX_PAIRS = 24              # corona links measured between groups
 LINK_AGREE_PX = 0.75        # a corona link is trusted when its two band-passes agree to this (preview px)
 LINK_PEAK = 0.4             # ... its correlation peak is at least this
@@ -239,7 +241,7 @@ def exif_stage(folder, wd, cache=None):
                 ep += float("0." + "".join(ch for ch in str(c["subsec"]) if ch.isdigit()))
             except ValueError:
                 pass
-        frames.append({"name": n, "path": p, "sec": float(sec), "ep": ep, "iso": c.get("iso"),
+        frames.append({"name": n, "path": p, "sec": float(sec), "ep": ep, "ts": ts, "iso": c.get("iso"),
                        "fnum": c.get("fnum"), "focal": c.get("focal"), "model": c.get("model")})
     rec = {"n": len(frames), "unread": unread, "items": [], "suggest": {}, "roles": {}}
     try:
@@ -258,7 +260,25 @@ def exif_stage(folder, wd, cache=None):
     sec = {f["path"]: f["sec"] for f in frames}
     ep = {f["path"]: f["ep"] for f in frames}
     timed = all(v is not None for v in ep.values())
-    br = find_brackets(paths, sec, ep)
+    # FRAMES OUTSIDE TOTALITY (2026-12-05, totality.py): tests and partial-phase
+    # frames minutes away from the totality frames, by their clocks and, with
+    # the site saved, by the predicted contacts. Proposed off here; the run
+    # leaves them out by itself. The camera's settings below are read from the
+    # totality frames only, so a focal length used only outside totality is no
+    # longer a mixed set.
+    _tz = None
+    try:
+        from . import totality as _tot
+        from .observer import load as _site_load
+        _tz = _tot.split({f["name"]: f["ep"] for f in frames},
+                         {f["name"]: f.get("ts") for f in frames}, _site_load(folder))
+    except Exception:
+        _tz = None
+    _out = dict((_tz or {}).get("outside") or {})
+    inner = [f for f in frames if f["name"] not in _out] or frames
+    rec["outside"] = _out
+    _inp = [f["path"] for f in inner]
+    br = find_brackets(_inp, {p: sec[p] for p in _inp}, {p: ep[p] for p in _inp})
     order = sorted(frames, key=lambda f: ((f["ep"] if timed else 0.0), _natural(f["name"])))
     t0 = order[0]["ep"] if timed else None
     for i, f in enumerate(order):
@@ -266,13 +286,14 @@ def exif_stage(folder, wd, cache=None):
         f["bracket"] = int(br["of"].get(f["path"], 0))
         f["order"] = i
     frames = order
-    rec["frames"] = frames
+    inner = [f for f in frames if f["name"] not in _out] or frames
+    rec["frames"] = inner            # the preview and raw stages read the totality frames only
     rec["timed"] = timed
     rec["span_s"] = br.get("span_s")
 
     # the ladder and its steps
-    ladder = sorted({_key(f["sec"]) for f in frames})
-    per = {k: sum(1 for f in frames if _key(f["sec"]) == k) for k in ladder}
+    ladder = sorted({_key(f["sec"]) for f in inner})
+    per = {k: sum(1 for f in inner if _key(f["sec"]) == k) for k in ladder}
     steps = [math.log2(b / a) for a, b in zip(ladder, ladder[1:])]
     rec.update(ladder=ladder, per_exposure=per, ev_steps=[round(s, 2) for s in steps],
                range_ev=round(math.log2(ladder[-1] / ladder[0]), 1) if len(ladder) > 1 else 0.0)
@@ -281,18 +302,92 @@ def exif_stage(folder, wd, cache=None):
     style, sets = "single", []
     if br["repeated"]:
         sets = [set() for _ in range(nb)]
-        for f in frames:
+        for f in inner:
             sets[f["bracket"]].add(_key(f["sec"]))
         jac = [len(a & b) / max(len(a | b), 1) for a, b in zip(sets, sets[1:])]
         style = "complementary" if (jac and sorted(jac)[len(jac) // 2] < 0.34) else "repeated"
     elif "exposure by exposure" in (br.get("reason") or ""):
         style = "by_exposure"
     rec.update(style=style, n_brackets=nb)
-    cam = next((f["model"] for f in frames if f.get("model")), None)
-    foc = sorted({round(f["focal"]) for f in frames if f.get("focal")})
-    fno = sorted({round(f["fnum"], 1) for f in frames if f.get("fnum")})
-    iso = sorted({int(f["iso"]) for f in frames if f.get("iso")})
+    cam = next((f["model"] for f in inner if f.get("model")), None)
+    foc = sorted({round(f["focal"]) for f in inner if f.get("focal")})
+    fno = sorted({round(f["fnum"], 1) for f in inner if f.get("fnum")})
+    iso = sorted({int(f["iso"]) for f in inner if f.get("iso")})
     rec.update(camera=cam, focal=foc, fnum=fno, iso=iso)
+    if _out:
+        names = sorted(_out)
+        first = _out[names[0]]
+        for n in names:
+            rec["roles"][n] = {"role": "off", "why": _out[n], "kind": "outside"}
+        foc_all = sorted({round(f["focal"]) for f in frames if f.get("focal")})
+        other = [v for v in foc_all if v not in foc]
+        add("warn", "Not totality", f"{len(names)} frame{'s' if len(names) != 1 else ''} shot outside totality: "
+            + ", ".join(names[:6]) + (f" and {len(names) - 6} more" if len(names) > 6 else "")
+            + f" ({names[0]}: {first})"
+            + (f"; the {', '.join(f'{v:g} mm' for v in other)} frames are all among them" if other else "")
+            + ". The run leaves them out by itself; switch them off in Frames to see it here",
+            {"field": "fpanel"})
+    _clk = (_tz or {}).get("clock")
+    if _clk and _clk.get("from") != "site":
+        so = _clk.get("site_offset_h")
+        add("info", "Camera clock", f"the frames fall in the predicted totality with the camera clock at "
+            f"UTC{_clk['offset_h']:+g}"
+            + (f"; the site form says UTC{so:+g} (the local time there, not the camera's)" if so is not None else "")
+            + ". The run uses this by itself; contact frames set the clock to the second")
+    elif (_tz or {}).get("no_clock"):
+        add("warn", "Camera clock", "with no whole-hour setting of the camera clock do the frames fall in the "
+            "predicted totality at the saved site: check the date and the place in 2 Processing, or the "
+            "camera's clock")
+
+    # CONTACT FRAMES BY THEIR CAMERA SETTING (2026-12-05). A tripod test set
+    # has its contact frames at f/11 and 1/2000-1/1000 s: nothing
+    # clips in their previews, so no preview test sees them, and the run
+    # suggested two 0.5 s frames instead. The photographer changed the
+    # aperture for them, and that setting is used nowhere else: a setting
+    # (aperture and ISO) found only in an unbroken run of frames at the start
+    # and/or the end of the set, within END_SET_S of it, marks those frames as
+    # contact frames. No other test set (12, mixed settings among them) has
+    # such a run.
+    _byset = {}
+    for f in inner:
+        _byset.setdefault((f.get("fnum"), f.get("iso")), []).append(f)
+    if len(_byset) >= 2 and timed_all(inner) and len(inner) >= 6:
+        _seq = sorted(inner, key=lambda f: (f["t"], f["order"]))
+        _t0, _t1 = _seq[0]["t"], _seq[-1]["t"]
+        for _k, _fs in _byset.items():
+            if len(_fs) > END_SET_FRAC * len(inner) or _k == (None, None):
+                continue
+            if any(min(f["t"] - _t0, _t1 - f["t"]) > END_SET_S for f in _fs):
+                continue
+            _st = lambda f: (f.get("fnum"), f.get("iso")) == _k
+            _head = []
+            for f in _seq:
+                if not _st(f):
+                    break
+                _head.append(f)
+            _tail = []
+            for f in reversed(_seq):
+                if not _st(f):
+                    break
+                _tail.append(f)
+            if {f["name"] for f in _head + _tail} != {f["name"] for f in _fs}:
+                continue
+            _lab = ", ".join(x for x in ((f"f/{_k[0]:g}" if _k[0] else ""), (f"ISO {int(_k[1])}" if _k[1] else "")) if x)
+            _rf = sorted({f["fnum"] for f in inner if not _st(f) and f.get("fnum")})
+            _ri = sorted({int(f["iso"]) for f in inner if not _st(f) and f.get("iso")})
+            _rlab = ", ".join(x for x in (
+                (f"f/{_rf[0]:g}" + (f"-{_rf[-1]:g}" if len(_rf) > 1 else "")) if _rf else "",
+                (f"ISO {_ri[0]}" + (f"-{_ri[-1]}" if len(_ri) > 1 else "")) if _ri else "") if x)
+            _where = ("at the start and the end" if _head and _tail else "at the start" if _head else "at the end")
+            for f in _fs:
+                rec["roles"][f["name"]] = {"role": "contact", "kind": "setting",
+                                           "why": f"shot at {_lab} {_where} of the set only; the other frames at {_rlab}"}
+            _nm = [f["name"] for f in sorted(_fs, key=lambda f: f["order"])]
+            add("warn", "Contact frames?", f"{len(_fs)} frame{'s' if len(_fs) != 1 else ''} shot at {_lab}, "
+                f"a setting used only {_where} of the set: " + ", ".join(_nm[:8])
+                + (f" and {len(_nm) - 8} more" if len(_nm) > 8 else "")
+                + ". Diamond ring and beads are often shot that way; as contact frames they leave the stack",
+                {"field": "fpanel"})
 
     span = br.get("span_s")
     sp = ("" if span is None or span < 1 else (f" over {int(span // 60)} min {int(round(span % 60))} s" if span >= 60
@@ -302,7 +397,7 @@ def exif_stage(folder, wd, cache=None):
         short = sum(1 for s in sets if len(s) < full)
         per_b = None
         if timed and nb > 1:
-            starts = [min(f["t"] for f in frames if f["bracket"] == b) for b in range(nb)]
+            starts = [min(f["t"] for f in inner if f["bracket"] == b) for b in range(nb)]
             d = sorted(b - a for a, b in zip(starts, starts[1:]))
             per_b = d[len(d) // 2]
         txt = (f"the same bracket of {full} exposures repeated {nb} times{sp}"
@@ -351,8 +446,8 @@ def exif_stage(folder, wd, cache=None):
     else:
         add("ok", "Frames per exposure", ctxt)
     # pauses
-    if timed and len(frames) > 2:
-        gaps = [(b["t"] - a["t"], a, b) for a, b in zip(frames, frames[1:])]
+    if timed and len(inner) > 2:
+        gaps = [(b["t"] - a["t"], a, b) for a, b in zip(inner, inner[1:])]
         gs = sorted(g[0] for g in gaps)
         lim = max(GAP_MIN_S, 5.0 * gs[len(gs) // 2])
         big = sorted((g for g in gaps if g[0] > lim), key=lambda g: -g[0])
@@ -380,7 +475,11 @@ def exif_stage(folder, wd, cache=None):
                 {"field": "fpanel"})
             rec.setdefault("mixed", {})[title] = {str(v): cnt[v] for v in vals}
             if title in ("ISO", "Aperture"):
-                rec["suggest"]["tier_mode"] = {"value": "measured", "why": f"{title} changes within the set"}
+                # camera files carry their settings: grouped by them (2026-12-05);
+                # FITS headers may be labels, so they are measured
+                rec["suggest"]["tier_mode"] = {"value": "measured" if rec.get("fits") else "settings",
+                                               "why": f"{title} changes within the set"}
+    frames_all, frames = frames, inner          # the settings rows: totality frames only
     _chg("ISO", iso, lambda v: f"ISO {v}",
          "Frames are grouped by exposure time, so both land in one group. Tiers: By measured brightness "
          "(tab 2) groups them by what they recorded; or switch one ISO off in Frames")
@@ -389,6 +488,7 @@ def exif_stage(folder, wd, cache=None):
          "(tab 2) groups them by what they recorded")
     _chg("Focal length", foc, lambda v: f"{v:g} mm",
          "Frames at another image scale cannot be stacked together; switch them off in Frames")
+    frames = frames_all
     if cam or foc or fno or iso:
         bits = [cam] if cam else []
         if len(foc) == 1:
@@ -866,7 +966,12 @@ def preview_stage(rec, wd, cache=None, progress=None, stop=None):
             else:
                 f["smear"] = True
             continue
-        if pv.get("clip_in", 0.0) > SPOT_IN:
+        # A LONG EXPOSURE BLOOMS ONTO THE DISC ALL ROUND (2026-12-05): with
+        # the whole limb clipped and the clipping centred on the Moon, white
+        # inside the limb is bloom, not a bead (two 0.5 s frames of a test set,
+        # a minute before third contact, were suggested as contact frames)
+        bloom = pv.get("clip_limb", 0.0) >= 0.9 and pv.get("clip_off", 1.0) < SPOT_OFF
+        if pv.get("clip_in", 0.0) > SPOT_IN and not bloom:
             why = "a bright spot at the limb that spills onto the Moon's disc"
         elif (one_sided and len(by_exp[k]) >= 4
               and pv["clip_area"] - med_area[k] > SPOT_EXCESS + 4.0 * mad_area[k]
@@ -884,6 +989,40 @@ def preview_stage(rec, wd, cache=None, progress=None, stop=None):
             f["flag"] = why
             f["spot"] = why.startswith("a bright spot")
             flagged.append(f)
+    # IN DOUBT, NONE (2026-12-07). A frame is proposed as a contact frame for
+    # what its preview shows only when it is one of the two shortest
+    # exposures, or a shorter exposure shot within SPOT_PEER_S shows a bright
+    # spot off the Moon's centre too (or is itself confirmed). Diamond ring
+    # and beads are the photosphere, orders of magnitude brighter than the
+    # corona: the short frames see them. A long exposure alone can look odd
+    # for other reasons (bloom, clouds, the corona clipped over the disc), and
+    # on a test set two 0.5 s frames had been proposed. The ones left in doubt
+    # get no role; the row below says so and the user decides in Frames.
+    def _spot_seen(g):
+        pv_ = g.get("pv") or {}
+        return pv_.get("clip_area", 0.0) > 0.0003 and pv_.get("clip_off", 0.0) > SPOT_OFF
+    _short2 = sorted(set(ladder) | {gkey(f) for f in flagged})[:2]
+    _conf, _doubt, _cid = [], [], set()
+    for f in sorted(flagged, key=lambda x: (gkey(x), x["order"])):
+        k = gkey(f)
+        ok_ = k in _short2
+        if not ok_ and f.get("t") is not None:
+            for g in good + _conf:
+                if g is f or g.get("t") is None or not gkey(g) < k:
+                    continue
+                if abs(g["t"] - f["t"]) <= SPOT_PEER_S and (id(g) in _cid or _spot_seen(g)):
+                    ok_ = True
+                    break
+        if ok_:
+            _conf.append(f)
+            _cid.add(id(f))
+        else:
+            _doubt.append(f)
+    for f in _doubt:
+        f.pop("flag", None)
+        f.pop("spot", None)
+    flagged = _conf
+    rec["contact_doubt"] = [f["name"] for f in _doubt]
     # A bead seen in one frame is there in its neighbours too: frames shot
     # within SPOT_NEAR_S of a flagged one go with it, and so does everything
     # between it and the end of the set it is close to (beads fade after second
@@ -918,6 +1057,12 @@ def preview_stage(rec, wd, cache=None, progress=None, stop=None):
             f"look{'s' if len(flagged) == 1 else ''} like diamond ring or beads. {first['name']}: {first['flag']}. "
             f"Frames: {names}. "
             "The run tests each frame again; switch them off in Frames to be sure", {"field": "fpanel"})
+    elif _doubt:
+        add("info", "Totality", f"{len(_doubt)} frame{'s' if len(_doubt) != 1 else ''} "
+            f"({', '.join(f['name'] for f in _doubt[:4])}{' …' if len(_doubt) > 4 else ''}) "
+            f"look{'s' if len(_doubt) == 1 else ''} odd in the preview, but no shorter exposure shot within "
+            f"{SPOT_PEER_S:.0f} s shows a bright spot at the limb: no role proposed. If they are diamond ring "
+            "or beads, give them the contact-frame role in Frames", {"field": "fpanel"})
     else:
         add("ok", "Totality", "no frame shows a diamond ring or beads in its preview")
     smeared = [f for f in good if f.get("smear")]
@@ -1516,7 +1661,18 @@ def guidance(rec):
     if "tier_mode" in sug:
         mx = rec.get("mixed") or {}
         what = " and ".join(k for k in ("ISO", "Aperture") if k in mx) or "ISO"
-        settings.append({"id": "tierMode", "value": "measured", "name": "Tiers",
+        _tmv = sug["tier_mode"].get("value") or "measured"
+        if _tmv == "settings":
+            settings.append({"id": "tierMode", "value": "settings", "name": "Tiers",
+                             "label": "By camera settings",
+                             "why": f"{what} changes within the set: grouped by shutter speed alone, frames that "
+                                    "recorded different light would be averaged together. Each combination of "
+                                    "shutter speed, ISO and aperture becomes one tier, at the light its settings give",
+                             "check": "After the run, the log line \"tiers by camera settings\" and the line under "
+                                      "it list the combinations and their brightness. Each tier should be one "
+                                      "combination you shot"})
+        else:
+          settings.append({"id": "tierMode", "value": "measured", "name": "Tiers",
                          "label": "By measured brightness",
                          "why": ((sug["tier_mode"].get("why") or "") + ": grouped by shutter speed, the "
                                  "exposures would join at the wrong brightness"
@@ -1635,8 +1791,14 @@ def _folder_key(folder):
     from .raw import list_raws
     try:
         raws = list_raws(folder)
+        # the saved site counts too: it decides which frames are outside totality
+        try:
+            from .observer import site_path as _sp
+            _site = str(os.path.getmtime(_sp(folder)))
+        except OSError:
+            _site = "-"
         return folder + "|" + str(len(raws)) + "|" + "|".join(
-            f"{os.path.basename(p)}:{_sig(p)}" for p in (raws[:3] + raws[-3:])) + f"|{SURVEY_BUILD}"
+            f"{os.path.basename(p)}:{_sig(p)}" for p in (raws[:3] + raws[-3:])) + f"|{SURVEY_BUILD}|{_site}"
     except Exception:
         return folder
 
@@ -1691,6 +1853,23 @@ def status(folder, wd, start=True):
 
                         def prog(i, n):
                             _JOB["done"], _JOB["total"] = i, n
+                        # THE EXPOSURE LABELS OF A FITS SET (2026-12-07): fits_ladder_stage
+                        # ran only in run() (tools, tests), never in this job, so the
+                        # app never showed its "Exposure data" row nor suggested
+                        # Tiers: By measured brightness. A 247-frame FITS set with
+                        # labels x4.9 off was stacked by shutter speed and stopped.
+                        if rec.get("fits"):
+                            _JOB["phase"] = "ladder"
+                            try:
+                                fits_ladder_stage(rec, wd, cache, prog, lambda: _JOB["gen"] != gen)
+                            except Exception as e:
+                                rec["items"].append({"level": "info", "title": "Exposure data",
+                                                     "text": f"not checked ({type(e).__name__}: {e})", "act": None})
+                            with _LOCK:
+                                if _JOB["gen"] != gen:
+                                    return
+                                _JOB["rec"] = dict(public(rec), items=list(rec["items"]), done=False)
+                                _JOB["done"], _JOB["total"] = 0, 0
                         n1 = len(rec["items"])
                         _JOB["phase"] = "previews"
                         try:

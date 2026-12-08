@@ -5,6 +5,84 @@ Newest first. Entries from 0.6.1 onward were written at the time. The 0.7.2 –
 own version and from the development record; where a change cannot be pinned to
 an exact version it is filed under the release it is known to precede.
 
+## 0.35.0
+
+**Re-stack once:** 0.34.0 caches are not reused (the stack changed for mixed
+settings, re-pointed cameras, frames outside totality and registered FITS
+sets, see below).
+
+**Sets shot the hard way**
+- **Tiers: By camera settings** (new): frames are grouped by shutter speed,
+  ISO and aperture together, for a camera that changes ISO or aperture along
+  with the shutter. Each group's brightness is given at one ISO and aperture
+  and checked by the photometry. The pre-check proposes it for camera files
+  with mixed ISO or aperture.
+- **Frames outside totality** (tests, partial phase, another focal length) are
+  found from their time stamps and left out of the run, with the reason in the
+  log; with the site entered, the camera clock's whole-hour offset is found
+  from the frames too. The pre-check shows them, so they can be switched off.
+- **Links checked against the Moon:** every link between two exposures is set
+  against where their Moons lie; a link that contradicts the Moons is replaced
+  by the Moons' value, a link to an exposure without a Moon is dropped when it
+  lies beyond what the Moons allow, and an exposure linked to nothing is placed
+  by its Moon. Every link is listed in the log with its residual.
+- **Camera re-pointed by hand:** frames that lie off one straight drift line
+  mark the exposure as re-pointed. The camera's roll then changes in steps with
+  the pointing, not at a rate: each frame is turned by its own measured angle
+  (or that of the frame shot next to it in the same pointing) and placed by the
+  shift fitted with that turn; each exposure is turned by its reference frame's
+  roll. Frames far apart count only where they hold data of their own, and the
+  whole frame is kept instead of the common rectangle.
+- **Apertures compared across the frame:** with more than one f-number, frames
+  shot within seconds of each other at two apertures show how much light the
+  lens really passes, from the centre to the corners (wide open it vignettes
+  more). The result is logged; for a re-pointed camera the log warns that this
+  difference lands at another place in each pointing and prints rings, and
+  that switching those frames off removes them.
+- **Sky gradient** is no longer applied when the fitted model would run away
+  anywhere in the frame (with the Sun far off-centre it had tinted one side).
+
+**Pre-check and Frames**
+- **Contact frames** are recognised by their camera setting: a setting used
+  only in a run of frames at the start or end of the set (for example f/11 at
+  1/2000 s). From the previews a frame is proposed as a contact frame only when
+  it is one of the two shortest exposures or a shorter exposure shot within
+  3 s shows the bright spot too; in doubt nothing is proposed and the row says
+  so. White inside the limb of a long exposure clipped all round is bloom, not
+  a bead.
+- **FITS exposure times** are checked against the frames' brightness in the
+  app's own pre-check (before, only the run caught them); the pre-check then
+  sets Tiers to *By measured brightness*.
+- **Frames panel:** each card shows aperture and ISO beside the exposure time
+  (an unusual value in amber) and the clock time beside the name; small,
+  medium or large cards; **Show** filters by exposure time (longest and
+  shortest marked), aperture, ISO, the bracket frames not at the usual aperture
+  or ISO, or the frames that stand out (not stacked, soft, proposed, off,
+  forced, another role); tick boxes (Shift for a range) and **Select shown**,
+  then one row gives all ticked frames a role or switches them off, on or in.
+- **All at [exposure]:** one exposure time's frames get a role or a switch at
+  once.
+
+**Result and run**
+- **Picture check:** also says when the exposures' Moons scatter more than
+  6 px (or 0.6 % of the Moon's radius) about their common track: the Moon's
+  edge can then show doubled or soft. The ring measurement could not see that.
+- **Sounds:** a chime when a stack, export or other job of 20 s or more is
+  finished, a low tone when a job fails or the run stops itself; checkbox
+  *Sound* beside Start, remembered in the browser.
+- **Stars:** the limit for a missing catalogue star comes from the bulk of the
+  matched stars, not the faintest one (a solution with 39 matched stars had
+  been refused).
+- **Log:** the alignment check says "not measurable" where fewer than three
+  unclipped exposures reach the Moon's edge (it printed "nan" and a rim width
+  measured from the wrong place).
+
+**Fixed**
+- Frames another program had already registered were moved once more by the
+  re-alignment on the corona (two Moon edges and rings on a FITS set).
+- The comet search stopped with "'Progress' object is not callable" when it
+  had a patch to report.
+
 ## 0.34.0
 
 **Re-stack once:** 0.33.0 caches are not reused (the stack changed for clouded,

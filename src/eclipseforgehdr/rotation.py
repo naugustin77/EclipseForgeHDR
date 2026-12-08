@@ -32,6 +32,9 @@ ROT_MIN_SIG = 5.0          # the fitted rate, in errors
 ROT_MIN_LIMB_PX = 0.3      # full-res px at the Sun's edge, in the frame furthest out
 ROT_MAX_DEG = 6.0          # a measurement beyond this is not believed
 RATE_MAX_DEG_MIN = 2.0     # the fastest field rotation looked for (alt-az, Sun 70 deg high)
+FRAME_ERR_FLOOR = math.radians(0.03)   # a frame's turn is not known better than this (0.047 deg rms against two stars)
+FRAME_MIN_PX = 2.0         # a frame this far (full-res px at the Sun's edge) off the fitted rate: turned in steps
+REPOINT_FRAC = 0.01        # frames off a straight drift line by this share of the frame's long side: re-pointed
 SIG_HP = 6.0               # px of the fitted image: structure finer than this is kept
 SIG_LP = 1.5               # and the noise finer than this smoothed away
 
@@ -233,8 +236,12 @@ def measure(ref, mov, ok_ref, ok_mov, cy, cx, R, iters=12, seed=1, coarse=True):
     err = float(math.sqrt((len(ths) - 1) / len(ths) * np.sum((ths - ths.mean()) ** 2)))
     if abs(th) > math.radians(ROT_MAX_DEG):
         return None
+    # ty, tx: the shift fitted with the turn, in px of the images given. The
+    # turn about (cy, cx) and this shift lay `mov` on `ref`: with `mov` moved
+    # by s before the call, rotate(frame, theta, cy, cx, s - (ty, tx)) does both.
     return dict(theta=float(th), err=max(err, 1e-5), n=int((oa & ob & ring).sum()),
-                shift_px=float(np.hypot(p[0], p[1]) * f), jack=[float(x) for x in ths])
+                shift_px=float(np.hypot(p[0], p[1]) * f), ty=float(p[0] * f), tx=float(p[1] * f),
+                jack=[float(x) for x in ths])
 
 
 def fit_rate(rows):
@@ -283,6 +290,98 @@ def decide(fit, dts, R_full):
     return True, f"{dpm:+.3f} deg/min ({sig:.1f} errors), up to {worst:.1f} px at the Sun's edge"
 
 
+def repoint_px(points):
+    """How far the frames of one exposure lie off a straight drift line.
+    points: (t seconds, y, x) of every frame, the reference frame included.
+    A camera left alone drifts in a line (or not at all, when it tracks); one
+    re-pointed by hand jumps. Returns the largest distance from the fitted
+    line (same unit as y, x), or None with fewer than three frames."""
+    pts = [(float(t), float(y), float(x)) for t, y, x in points if t is not None]
+    if len(pts) < 3:
+        return None
+    t = np.array([q[0] for q in pts]); y = np.array([q[1] for q in pts]); x = np.array([q[2] for q in pts])
+    if float(np.ptp(t)) < 1e-6:
+        return float(np.max(np.hypot(y - y.mean(), x - x.mean())))
+    A = np.stack([t - t.mean(), np.ones_like(t)], 1)
+    ry = y - A @ np.linalg.lstsq(A, y, rcond=None)[0]
+    rx = x - A @ np.linalg.lstsq(A, x, rcond=None)[0]
+    return float(np.max(np.hypot(ry, rx)))
+
+
+def frame_turns(rows, fit, R_full):
+    """EACH FRAME ITS OWN TURN (2026-12-05), for a camera re-pointed by
+    hand. Its roll then changes in steps, with the pointing, not at a rate:
+    on a test set (fixed tripod, re-pointed twice) the roll measured
+    from two stars 1400 px apart was constant within each pointing (0.02 deg)
+    and stepped +0.76 and -1.68 deg between them; a rate through that leaves
+    up to 0.9 deg, 10 px at the Sun's edge and 30 px at the stars. The turns
+    measured on the corona (measure) agreed with the stars to 0.047 deg rms
+    over 16 frames, although the rate fitted through them was "not
+    significant".
+
+    rows: [(key, dt, theta, err)] against the exposure's reference frame;
+    fit: fit_rate() of the same rows, or None. When some frame lies clearly
+    off the fitted rate (5 errors with the floor below, and FRAME_MIN_PX at
+    the Sun's edge), every frame gets its own measured angle, where that
+    angle is itself clear of zero. Returns ({key: theta}, sentence) or
+    (None, sentence) when the rate describes the frames."""
+    rate = float(fit["rate"]) if fit else 0.0
+    off = []
+    for k, dt, th, er in rows:
+        res = float(th) - rate * float(dt)
+        if abs(res) >= 5.0 * max(float(er), FRAME_ERR_FLOOR) and abs(res) * R_full >= FRAME_MIN_PX:
+            off.append((k, res))
+    if not off:
+        return None, "the frames follow one rate"
+    out = {}
+    for k, dt, th, er in rows:
+        ok = abs(float(th)) >= 5.0 * max(float(er), FRAME_ERR_FLOOR) and abs(float(th)) * R_full >= ROT_MIN_LIMB_PX
+        out[k] = float(th) if ok else 0.0
+    worst = max(abs(r) for _, r in off)
+    return out, (f"{len(off)} of {len(rows)} frames lie up to {math.degrees(worst):.2f} deg "
+                 f"({worst * R_full:.1f} px at the Sun's edge) off one rate: turned in steps")
+
+
+def solve_turns(n, ref, links):
+    """The turn of each of n exposures from pairwise measurements.
+    links: [(i, j, theta, err)] with theta = turn[j] - turn[i] (rad).
+    Weighted least squares with turn[ref] = 0 and the error floor; a link
+    more than 4 scaled errors off the solution is dropped once. Returns
+    (turns, per-link residuals, kept mask); exposures no link reaches come
+    back as nan."""
+    L = [(int(i), int(j), float(t), max(float(e), FRAME_ERR_FLOOR)) for i, j, t, e in links]
+    if not L:
+        return None
+    keep = np.ones(len(L), bool)
+    sol = None
+    for _ in range(2):
+        A, b, w = [], [], []
+        for (i, j, t, e), kq in zip(L, keep):
+            if not kq:
+                continue
+            r = np.zeros(n); r[j] = 1.0; r[i] = -1.0
+            A.append(r); b.append(t); w.append(1.0 / e)
+        r = np.zeros(n); r[ref] = 1.0
+        A.append(r); b.append(0.0); w.append(1e3)
+        A = np.array(A); b = np.array(b); w = np.array(w)
+        sol = np.linalg.lstsq(A * w[:, None], b * w, rcond=None)[0]
+        res = np.array([t - (sol[j] - sol[i]) for i, j, t, e in L])
+        z = np.abs(res) / np.array([e for *_x, e in L])
+        chi = float(np.sqrt(np.mean(z[keep] ** 2))) if keep.any() else 1.0
+        new = z < 4.0 * max(1.0, chi)
+        if (new == keep).all() or new.sum() < max(1, len(L) // 2):
+            break
+        keep = new
+    touched = np.zeros(n, bool); touched[ref] = True
+    # reached from the reference through kept links
+    for _ in range(n):
+        for (i, j, t, e), kq in zip(L, keep):
+            if kq and (touched[i] or touched[j]):
+                touched[i] = touched[j] = True
+    out = np.where(touched, sol, np.nan)
+    return out, res, keep
+
+
 def contradicted(intra, k=4.0):
     """THE CAMERA TURNS, NOT ONE EXPOSURE (2026-12-01; the wide-field set,
     where one exposure measured -0.451 deg/min and the other two about 0).
@@ -295,6 +394,8 @@ def contradicted(intra, k=4.0):
     out = []
     for s, v in intra.items():
         if not v.get("applied") or v.get("rate_deg_min") is None or not v.get("err_deg_min"):
+            continue
+        if v.get("per_frame"):       # turned frame by frame (re-pointed camera): no rate to compare
             continue
         oth = [(o["rate_deg_min"], o["err_deg_min"]) for t, o in intra.items()
                if t != s and o.get("rate_deg_min") is not None and o.get("err_deg_min")]

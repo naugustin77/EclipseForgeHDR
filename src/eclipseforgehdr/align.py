@@ -289,6 +289,10 @@ def stack_variance(tiers_aligned, cy, cx, R):
         m = band & np.isfinite(cov)
         if band.sum() > 500:
             out[f"tiers_{tag}"] = float(np.median(n[band]))
+        if band.sum() > 500 and m.sum() <= 500:
+            # NO PIXEL THERE HOLDS THREE UNCLIPPED TIERS (2026-12-07): a 4-tier
+            # set printed "limb variance nan" and no reason; say not measurable
+            out[f"cov_{tag}_unmeasurable"] = float(out.get(f"tiers_{tag}", 0.0))
         if m.sum() > 500:
             if out.get(f"tiers_{tag}", 0.0) >= 3.0:
                 out[f"cov_{tag}"] = float(np.median(cov[m]))
@@ -312,6 +316,14 @@ def stack_variance(tiers_aligned, cy, cx, R):
         prof = np.where(cnt > 20, s / np.maximum(cnt, 1), np.nan)
         rad = np.arange(n0, dtype=np.float32)
         band = np.isfinite(prof) & (rad >= R) & (rad < 1.60 * R)
+        # THE RIM STARTS AT THE LIMB -- ONLY IF THE PROFILE DOES (2026-12-07).
+        # Where fewer than three unclipped tiers reach the limb the profile
+        # begins further out, and its first bin was taken as the rim's peak:
+        # a 4-tier set read "rim 130 px" with a 2 px merged limb. Measured only
+        # when the profile starts within 3 % of R of the limb.
+        if band.sum() > 20 and float(rad[band][0]) - R > 0.03 * R:
+            out["rim_unmeasurable"] = True
+            band = band & False
         if band.sum() > 20:
             pr, ra = prof[band], rad[band]
             base = float(np.median(pr[ra > 1.35 * R])) if (ra > 1.35 * R).sum() > 5 \

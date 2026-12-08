@@ -1,4 +1,4 @@
-"""COMETS IN THE STACK (lab, 2026-11-27).
+"""COMETS IN THE STACK (2026-11-27).
 
 A comet near the Sun shows in a wide-field stack as a small fuzzy patch among
 the stars. The star search (stars.py) leaves it alone on purpose: nothing in
@@ -102,10 +102,14 @@ KNOWN = [
 
 
 def _log(progress, msg, frac=None):
-    if progress:
-        progress(msg, frac)
-    else:
+    # the server hands its Progress object (with .log, as stars.py uses it);
+    # a plain function works too
+    if progress is None:
         print(msg)
+    elif hasattr(progress, "log"):
+        progress.log(msg, frac)
+    else:
+        progress(msg, frac)
 
 
 def _folder(wd):

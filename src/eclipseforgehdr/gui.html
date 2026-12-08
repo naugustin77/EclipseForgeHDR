@@ -603,12 +603,24 @@ body.srcimport .rawonly{display:none !important}
 .fpgroup h4 .fpchev{display:inline-block;width:12px;color:var(--muted);transition:transform .15s}
 .fpgroup.shut h4 .fpchev{transform:rotate(-90deg)}
 .fpgroup.shut .fpgrid{display:none}
-.fpgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(168px,1fr));gap:8px}
+.fpgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(var(--fpw,230px),1fr));gap:8px}
+.fptools{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:0 0 10px;font:12px ui-monospace,monospace;color:var(--muted)}
+.fptools .sel{width:auto;display:inline-block;margin-left:4px;padding:2px 6px}
+.fptools .fpselbar{display:none;gap:6px;align-items:center;flex-wrap:wrap;padding:3px 8px;border:1px solid #6fa8ff;border-radius:6px;color:var(--text)}
+.fptools .fpselbar.on{display:flex}
+.fpcard .fpck{position:absolute;top:9px;left:10px;width:16px;height:16px;margin:0;cursor:pointer;accent-color:#6fa8ff;opacity:.55}
+.fpcard:hover .fpck,.fpcard.sel .fpck{opacity:1}
+.fpcard.sel{box-shadow:0 0 0 2px #6fa8ff}
+.fpcard.hid,.fpgroup.hid{display:none}
+.fpcard .fpname{display:flex;gap:8px;align-items:baseline}
+.fpcard .fpname .fpn{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.fpcard .fpname .fptm{color:var(--muted)}
+.fpcard .fpodd{color:#e8a33d}
 .fpcard{background:var(--panel2);border:2px solid transparent;border-radius:6px;padding:5px;position:relative;
   font:11px ui-monospace,monospace;color:var(--muted)}
 .fpcard img{width:100%;aspect-ratio:3/2;object-fit:cover;background:#000;border-radius:3px;display:block;cursor:zoom-in}
 .fpcard .fpname{color:var(--text);margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.fpcard .fpmeta{min-height:15px}
+.fpcard .fpmeta{min-height:15px;white-space:normal}
 .fpcard .fpst{display:inline-block;padding:0 4px;border-radius:3px;margin-top:2px}
 .fpcard.off img{opacity:.28;filter:grayscale(1)}
 .fpcard.off .fpname{text-decoration:line-through;color:var(--muted)}
@@ -1044,7 +1056,25 @@ label.optchk.nondef{color:var(--gold2)}
           <option value="strong">strong stretch</option><option value="gentle">gentle stretch</option><option value="exposed">as exposed</option></select></label>
       <button class="mini" id="fpapply" style="display:none" title="Do what the survey in 'How this was shot' proposes for single frames: frames that look like diamond ring or beads become contact frames, smeared frames are switched off. Each card shows the reason; every choice can be changed back.">Apply survey</button>
       <button class="mini" id="fpallauto" title="Set every frame back to Auto and to its own role: the app decides again.">All auto</button>
+      <span class="hint fpbulk" title="One exposure time at once (2026-12-05): every frame shot at it gets the role or switch chosen here. Short exposure and contact frame change only frames that are bracket frames now, so contact frames you set stay; bracket frame takes back every frame of the image folder at that exposure. Off and on apply to all of them. Every frame can still be changed on its own card.">All at
+        <select id="fpbexp" class="sel" style="width:auto;display:inline-block;padding:2px 6px"></select>
+        <select id="fpbrole" class="sel" style="width:auto;display:inline-block;padding:2px 6px">
+          <option value="short">short exposure</option><option value="contact">contact frame</option><option value="lights">bracket frame</option>
+          <option value="off">off</option><option value="auto">on (auto)</option></select>
+        <button class="mini" id="fpbset">Set</button></span>
       <button class="mini" id="fpclose" style="display:none">&#10005;</button><button class="mini" id="fprefresh" title="Read the folder again">&#8635; refresh</button></div>
+    <div class="fptools" id="fptools">
+      <label title="Which frames are shown (2026-12-06): one exposure time, one aperture or ISO, the bracket frames at another aperture or ISO than most of the bracket, or the frames that stand out (not stacked in the last run, soft, proposed by the survey, switched off, forced, given another role). A group with nothing to show is hidden; closed groups open. Nothing is changed by looking.">Show
+        <select id="fpfilter" class="sel"><option value="all">all frames</option></select></label>
+      <label title="Size of the cards and their previews. Remembered in this browser.">Size
+        <select id="fpsize" class="sel"><option value="168">small</option><option value="230">medium</option><option value="330">large</option></select></label>
+      <button class="mini" id="fpselshown" title="Tick every frame shown now. Single frames: the box in the corner of a card; hold Shift to tick everything from the last ticked card to this one.">Select shown</button>
+      <span class="fpselbar" id="fpselbar" title="What the ticked frames become. Roles apply to frames lying in the image folder (the files stay where they are); Force applies to bracket frames. Every frame can still be changed on its own card.">
+        <span id="fpseln"></span>
+        <button class="mini" data-act="short">short exposure</button><button class="mini" data-act="contact">contact frame</button><button class="mini" data-act="lights">bracket frame</button>
+        <button class="mini" data-act="off">Off</button><button class="mini" data-act="auto">Auto</button><button class="mini" data-act="force">Force</button>
+        <button class="mini" id="fpselclear" title="Untick all">clear</button></span>
+    </div>
     <div class="fpbody" id="fpbody"></div>
   </div>
 </div>
@@ -1103,10 +1133,11 @@ label.optchk.nondef{color:var(--gold2)}
           <option value="network" selected>Network (least squares)</option>
         </select></label>
       <label class="opt"
-        title="What counts as one tier. By shutter speed groups frames by their exposure time; By measured brightness groups them by the brightness measured in the frames, for exposure times that are labels (e.g. set by hand); Per frame keeps every frame separate. Re-stacks.">
+        title="What counts as one tier. By shutter speed groups frames by their exposure time; By camera settings groups them by shutter speed, ISO and aperture together, each at the light its settings give, for a camera that changed ISO or aperture along the bracket; By measured brightness groups them by the brightness measured in the frames, for exposure times that are labels (e.g. set by hand); Per frame keeps every frame separate. Re-stacks.">
         <span class="optname">Tiers</span>
         <select id="tierMode" class="sel">
           <option value="exposure" selected>By shutter speed</option>
+          <option value="settings">By camera settings</option>
           <option value="measured">By measured brightness</option>
           <option value="frame">Per frame (ignore grouping)</option>
         </select></label>
@@ -1211,6 +1242,7 @@ label.optchk.nondef{color:var(--gold2)}
         title="Stops the running job at its next step. A cancelled stack leaves no cache; the next Start runs it again.">Cancel</button>
       <button id="clearcache" disabled
         title="Deletes this folder's cache so the next Start reprocesses from the raw files. Raws, flats and exports are not touched.">Clear cache</button>
+      <label class="hint" id="sfxlab" style="display:inline-flex;align-items:center;gap:4px;margin-left:6px;cursor:pointer" title="A short sound when a long job ends: a soft chime when a stack or export of 20 s or more is finished, a low tone when a job fails or the run stops itself. Nothing for a job you cancel. Remembered in this browser."><input type="checkbox" id="sfxon" style="margin:0"> Sound</label>
       <button id="logcopy" style="margin-left:auto" title="Copy the whole log to the clipboard">Copy log</button>
       <button id="logsave" title="Save the whole log as a text file beside the exports (eclipseforge_output)">Save log</button>
       <button id="framesbtn" disabled style="display:none"
@@ -2123,7 +2155,7 @@ function fpQuery(){
 function fpMode(){ return ($("fpstretch") && $("fpstretch").value) || "strong"; }
 function fpUrl(k, s){ const q = new URLSearchParams(fpQuery()); q.set("k", k); q.set("s", s); q.set("m", fpMode()); return "/api/framepreview?" + q; }
 async function openFrames(focusKey){
-  if (focusKey) setTab(1);
+  if (focusKey){ setTab(1); FPF = "all"; }
   $("fpbody").innerHTML = '<p class="hint">reading the folder…</p>';
   try {
     const j = await (await fetch("/api/frames?" + fpQuery())).json();
@@ -2143,6 +2175,106 @@ function fpShut(role){
   return role !== "lights";
 }
 function fpAll(){ return FP ? FP.groups.flatMap(g => g.frames.map(f => [g, f])) : []; }
+/* WHAT IS SHOWN, AND WHAT IS TICKED (2026-12-06). FPF is the filter of the
+   "Show" list ("all", "exp:<time>", "f:<number>", "nf:<number>" = any other
+   aperture, "iso:<n>", "niso:<n>", "x:<kind>"); FPSEL the keys of the ticked
+   frames; FPMAIN the aperture and ISO most bracket frames were shot at. */
+let FPF = "all", FPSEL = new Set(), FPLAST = null, FPMAIN = {f: null, iso: null};
+const fpF = v => (+v).toFixed(1).replace(/\.0$/, "");
+const fpPic = g => g.role === "lights" || g.role === "short" || g.role === "contact";
+const FP_X = {unstacked: ["not stacked in the last run", (g, f) => ["brightness", "dropped", "excluded", "promunused"].includes(f.status)],
+              soft: ["sharpness below 70 %", (g, f) => f.sharp != null && f.sharp < 0.7],
+              prop: ["the survey proposes a change", (g, f) => !!f.prop],
+              off: ["switched off", (g, f) => f.state === "off"],
+              force: ["forced in", (g, f) => f.state === "force"],
+              moved: ["given another role", (g, f) => !!f.moved]};
+function fpMatch(g, f){
+  if (FPF === "all") return true;
+  const i = FPF.indexOf(":"), k = FPF.slice(0, i), a = FPF.slice(i + 1);
+  if (k === "exp") return f.sec > 0 && (+f.sec).toPrecision(4) === a;
+  if (k === "f") return f.fnum != null && fpF(f.fnum) === a;
+  if (k === "nf") return g.role === "lights" && f.fnum != null && fpF(f.fnum) !== a;
+  if (k === "iso") return f.iso != null && String(f.iso) === a;
+  if (k === "niso") return g.role === "lights" && f.iso != null && String(f.iso) !== a;
+  if (k === "x") return FP_X[a] ? FP_X[a][1](g, f) : true;
+  return true;
+}
+function fpShown(){ return fpAll().filter(([g, f]) => fpMatch(g, f)); }
+function fpMeta(f){
+  const odd = (v, main, tx, what) => v != null && main != null && String(v) !== String(main)
+    ? `<span class="fpodd" title="Most bracket frames were shot at ${what}">${tx}</span>` : tx;
+  return [f.sec ? tlExp(f.sec) : "",
+          f.fnum != null ? odd(fpF(f.fnum), FPMAIN.f, "f/" + fpF(f.fnum), "f/" + FPMAIN.f) : "",
+          f.iso != null ? odd(f.iso, FPMAIN.iso, "ISO " + f.iso, "ISO " + FPMAIN.iso) : ""].filter(Boolean).join(" · ");
+}
+// the "Show" list, from the frames themselves (exposure times, apertures and
+// ISO of the picture frames; the kinds that stand out only where there are any)
+function fpFilterList(){
+  const sel = $("fpfilter"); if (!sel) return;
+  const pic = fpAll().filter(([g, f]) => fpPic(g));
+  const count = fn => { const m = new Map(); for (const [g, f] of pic){ const k = fn(f); if (k != null) m.set(k, (m.get(k) || 0) + 1); } return m; };
+  const top = (m, among) => { let b = null; for (const [k, n] of among) if (b == null || n > b[1]) b = [k, n]; return b ? b[0] : null; };
+  const lights = fpAll().filter(([g, f]) => g.role === "lights");
+  const cl = fn => { const m = new Map(); for (const [g, f] of lights){ const k = fn(f); if (k != null) m.set(k, (m.get(k) || 0) + 1); } return m; };
+  const ex = count(f => f.sec > 0 ? (+f.sec).toPrecision(4) : null);
+  const fs = count(f => f.fnum != null ? fpF(f.fnum) : null), is = count(f => f.iso != null ? String(f.iso) : null);
+  FPMAIN = {f: top(fs, cl(f => f.fnum != null ? fpF(f.fnum) : null)), iso: top(is, cl(f => f.iso != null ? String(f.iso) : null))};
+  const o = (v, t) => `<option value="${v}">${t}</option>`;
+  let h = o("all", `all frames (${fpAll().length})`);
+  const exs = [...ex.entries()].sort((x, y) => +y[0] - +x[0]);
+  if (exs.length > 1) h += `<optgroup label="Exposure time">` + exs.map(([k, n], i) =>
+    o("exp:" + k, `${tlExp(+k)} (${n})` + (i === 0 ? " · longest" : i === exs.length - 1 ? " · shortest" : ""))).join("") + `</optgroup>`;
+  if (fs.size > 1 && FPMAIN.f != null){
+    const nOdd = lights.filter(([g, f]) => f.fnum != null && fpF(f.fnum) !== FPMAIN.f).length;
+    h += `<optgroup label="Aperture">` + (nOdd ? o("nf:" + FPMAIN.f, `bracket frames not at f/${FPMAIN.f} (${nOdd})`) : "") +
+         [...fs.entries()].sort((x, y) => +x[0] - +y[0]).map(([k, n]) => o("f:" + k, `f/${k} (${n})`)).join("") + `</optgroup>`;
+  }
+  if (is.size > 1 && FPMAIN.iso != null){
+    const nOdd = lights.filter(([g, f]) => f.iso != null && String(f.iso) !== FPMAIN.iso).length;
+    h += `<optgroup label="ISO">` + (nOdd ? o("niso:" + FPMAIN.iso, `bracket frames not at ISO ${FPMAIN.iso} (${nOdd})`) : "") +
+         [...is.entries()].sort((x, y) => +x[0] - +y[0]).map(([k, n]) => o("iso:" + k, `ISO ${k} (${n})`)).join("") + `</optgroup>`;
+  }
+  let hx = "";
+  for (const [k, [lab, fn]] of Object.entries(FP_X)){
+    const n = fpAll().filter(([g, f]) => fn(g, f)).length;
+    if (n || FPF === "x:" + k) hx += o("x:" + k, `${lab} (${n})`);
+  }
+  if (hx) h += `<optgroup label="Stands out">` + hx + `</optgroup>`;
+  sel.innerHTML = h;
+  if (![...sel.options].some(x => x.value === FPF)) FPF = "all";
+  sel.value = FPF;
+}
+function fpSelBar(){
+  const keys = new Set(fpAll().map(([g, f]) => f.key));
+  for (const k of [...FPSEL]) if (!keys.has(k)) FPSEL.delete(k);
+  const bar = $("fpselbar"); if (!bar) return;
+  bar.classList.toggle("on", FPSEL.size > 0);
+  $("fpseln").textContent = `${FPSEL.size} ticked \u2192`;
+  for (const c of document.querySelectorAll("#fpbody .fpcard")){
+    const on = FPSEL.has(c.dataset.k); c.classList.toggle("sel", on);
+    const ck = c.querySelector(".fpck"); if (ck) ck.checked = on;
+  }
+}
+function fpSizeApply(){
+  let v = "230"; try { v = localStorage.getItem("efh.fpsize") || "230"; } catch (e) {}
+  if (!["168", "230", "330"].includes(v)) v = "230";
+  if ($("fpsize")) $("fpsize").value = v;
+  $("fpbody").style.setProperty("--fpw", v + "px");
+  return +v;
+}
+function fpBatch(act){
+  const hit = fpAll().filter(([g, f]) => FPSEL.has(f.key));
+  FPSEL.clear(); FPLAST = null;
+  if (act === "off" || act === "auto" || act === "force"){
+    const ch = {};
+    for (const [g, f] of hit){ if (act === "force" && !g.forceable) continue; if (f.state !== act) ch[f.key] = act; }
+    if (Object.keys(ch).length) fpSet(ch); else fpSelBar();
+    return;
+  }
+  const rl = {};
+  for (const [g, f] of hit){ if (!f.home || g.role === act) continue; rl[f.key] = act; }
+  if (Object.keys(rl).length) fpRole(rl); else fpSelBar();
+}
 function fpSegHtml(g, f){
   const b = (v, lab, tip) => `<button data-v="${v}" class="${f.state === v ? "on" : ""}" title="${tip}">${lab}</button>`;
   return b("auto", "Auto", "The app decides (automatic checks apply)") +
@@ -2156,16 +2288,29 @@ function drawFrames(){
   $("fpsum").textContent = `${fpAll().length} frames · ${nOff} off · ${nF} forced in` + (nM ? ` · ${nM} given another role` : "") +
     (nOff || nF || nM ? " · changes apply at the next Start (re-stack)" : "") + ` · saved in ${FP.file}`;
   const ab = $("fpapply"); if (ab){ ab.style.display = nP ? "" : "none"; ab.textContent = `Apply survey (${nP})`; }
+  // the exposure times for "All at" (one entry per time, with its count)
+  const be = $("fpbexp");
+  if (be){
+    const cnt = new Map();
+    for (const [g, f] of fpAll()) if (f.sec > 0){ const k = (+f.sec).toPrecision(4); cnt.set(k, (cnt.get(k) || 0) + 1); }
+    const keep = be.value;
+    be.innerHTML = [...cnt.entries()].sort((x, y) => +x[0] - +y[0])
+      .map(([k, n]) => `<option value="${k}">${tlExp(+k)} (${n})</option>`).join("");
+    if (keep && cnt.has(keep)) be.value = keep;
+  }
+  fpFilterList();
+  const thumbKind = fpSizeApply() > 200 ? "mid" : "thumb";
   let h = "";
   for (const g of FP.groups){
-    const shut = fpShut(g.role);
+    const nShow = g.frames.filter(f => fpMatch(g, f)).length;
+    const shut = FPF === "all" ? fpShut(g.role) : false;
     const nOffG = g.frames.filter(f => f.state === "off").length, nFG = g.frames.filter(f => f.state === "force").length;
-    h += `<div class="fpgroup${shut ? " shut" : ""}" data-role="${g.role}"><h4 title="Click to open or close this group"><span class="fpchev">&#9662;</span>${g.title} <span class="fpdir">${g.frames.length} · ${g.dir === "." ? "image folder" : g.dir + "/"}` +
+    h += `<div class="fpgroup${shut ? " shut" : ""}${nShow ? "" : " hid"}" data-role="${g.role}"><h4 title="Click to open or close this group"><span class="fpchev">&#9662;</span>${g.title} <span class="fpdir">${FPF === "all" ? g.frames.length : nShow + " of " + g.frames.length + " shown"} · ${g.dir === "." ? "image folder" : g.dir + "/"}` +
          (nOffG ? ` · ${nOffG} off` : "") + (nFG ? ` · ${nFG} forced` : "") + `</span>` +
          `<button class="mini" data-gauto="${g.role}" title="Set this group back to Auto">all auto</button></h4><div class="fpgrid">`;
     for (const f of g.frames){
       const st = f.status && FP_ST[f.status];
-      let meta = (f.sec ? tlExp(f.sec) : "") + (f.ts ? " · " + String(f.ts).split(/[ T]/)[1] : "");
+      const meta = fpMeta(f), tm = f.ts ? String(f.ts).split(/[ T]/)[1] || "" : "";
       let line2 = "";
       if (st) line2 += `<span class="fpst" style="background:${st[1]};color:#111" title="${f.note || ""}">${f.status === "clock" && f.note ? f.note : st[0]}</span> ` +
                        (f.status === "promunused" && f.note ? `<span style="white-space:normal">${f.note}</span>` : "");
@@ -2181,16 +2326,19 @@ function drawFrames(){
       const chosen = f.state === "off" || f.state === "force" || f.moved;
       const whyTx = !chosen ? "" : (f.why || "reason not recorded (set before reasons were saved)");
       const whyHtml = chosen ? `<div class="fpmeta" style="white-space:normal;opacity:.85">${f.state === "off" ? "off" : f.state === "force" ? "forced" : "role"}: ${svEsc(whyTx)}</div>` : "";
-      const propHtml = f.prop && PL[f.prop.role] ? `<div class="fpprop" title="From the survey (How this was shot): ${String(f.prop.why || "").replace(/"/g, "&quot;")}"><span>survey: ${PL[f.prop.role][0]}</span><button class="mini" data-prop="1">${PL[f.prop.role][1]}</button></div>` : "";
-      h += `<div class="fpcard ${f.state === "auto" ? "" : f.state}${f.prop ? " prop" : ""}" data-k="${f.key}" data-r="${g.role}">` +
-           `<img loading="lazy" src="${fpUrl(f.key, "thumb")}" alt="" title="Open larger">` +
+      const plab = f.prop && f.prop.role === "off" && f.prop.kind === "outside" ? "not totality?" : (f.prop && PL[f.prop.role] ? PL[f.prop.role][0] : "");
+      const propHtml = f.prop && PL[f.prop.role] ? `<div class="fpprop" title="From the survey (How this was shot): ${String(f.prop.why || "").replace(/"/g, "&quot;")}"><span>survey: ${plab}</span><button class="mini" data-prop="1">${PL[f.prop.role][1]}</button></div>` : "";
+      h += `<div class="fpcard ${f.state === "auto" ? "" : f.state}${f.prop ? " prop" : ""}${fpMatch(g, f) ? "" : " hid"}${FPSEL.has(f.key) ? " sel" : ""}" data-k="${f.key}" data-r="${g.role}">` +
+           `<img loading="lazy" src="${fpUrl(f.key, thumbKind)}" alt="" title="Open larger">` +
+           `<input type="checkbox" class="fpck"${FPSEL.has(f.key) ? " checked" : ""} title="Tick this frame for the row above the frames (Shift: everything from the last ticked card to this one)">` +
            `<span class="fpflag" title="Forced in by you">&#9873; forced</span><span class="fpoffx" title="Switched off by you">off</span>` +
-           `<div class="fpname" title="${f.key}">${f.name}</div><div class="fpmeta">${meta}</div><div class="fpmeta">${line2}</div>` +
+           `<div class="fpname" title="${f.key}"><span class="fpn">${f.name}</span><span class="fptm">${tm}</span></div><div class="fpmeta">${meta}</div><div class="fpmeta">${line2}</div>` +
            `${whyHtml}<div class="fpseg">${fpSegHtml(g, f)}</div>${roleSel}${propHtml}</div>`;
     }
     h += "</div></div>";
   }
   $("fpbody").innerHTML = h || '<p class="hint">no frames found</p>';
+  fpSelBar();
 }
 async function fpSet(changes){
   try {
@@ -2222,6 +2370,16 @@ $("fpbody").addEventListener("click", e => {
     return;
   }
   if (!card) return;
+  if (e.target.classList.contains("fpck")){
+    const on = e.target.checked, k = card.dataset.k;
+    const cards = [...document.querySelectorAll("#fpbody .fpcard:not(.hid)")].filter(c => !c.closest(".fpgroup.shut"));
+    const i0 = FPLAST ? cards.findIndex(c => c.dataset.k === FPLAST) : -1, i1 = cards.indexOf(card);
+    if (e.shiftKey && i0 >= 0 && i1 >= 0){
+      for (let i = Math.min(i0, i1); i <= Math.max(i0, i1); i++) on ? FPSEL.add(cards[i].dataset.k) : FPSEL.delete(cards[i].dataset.k);
+    } else { on ? FPSEL.add(k) : FPSEL.delete(k); }
+    FPLAST = k; fpSelBar();
+    return;
+  }
   const btn = e.target.closest(".fpseg button");
   if (btn){ fpSet({[card.dataset.k]: btn.dataset.v}); return; }
   if (e.target.closest("[data-prop]")){
@@ -2260,6 +2418,23 @@ $("fpbody").addEventListener("change", e => {
   fpRole({[card.dataset.k]: sel.value});
 });
 $("fpapply").addEventListener("click", () => fpApply(fpAll().map(([g, f]) => f).filter(f => f.prop)));
+$("fpbset").addEventListener("click", () => {
+  const sec = parseFloat($("fpbexp").value), to = $("fpbrole").value;
+  if (!(sec > 0)) return;
+  const hit = fpAll().filter(([g, f]) => f.sec > 0 && Math.abs(f.sec / sec - 1) < 0.02);
+  if (to === "off" || to === "auto"){
+    const ch = {}; for (const [g, f] of hit) if (f.state !== to) ch[f.key] = to;
+    if (Object.keys(ch).length) fpSet(ch);
+    return;
+  }
+  const rl = {};
+  for (const [g, f] of hit){
+    if (!f.home || g.role === to) continue;
+    if (to !== "lights" && g.role !== "lights") continue;   // contact frames you set stay
+    rl[f.key] = to;
+  }
+  if (Object.keys(rl).length) fpRole(rl);
+});
 $("fpallauto").addEventListener("click", () => {
   const ch = {}, rl = {};
   for (const [g, f] of fpAll()){ if (f.state !== "auto") ch[f.key] = "auto"; if (f.moved) rl[f.key] = "lights"; }
@@ -2267,18 +2442,32 @@ $("fpallauto").addEventListener("click", () => {
   else if (Object.keys(ch).length) fpSet(ch);
 });
 $("fpclose").addEventListener("click", () => $("fpanel").classList.remove("on"));
+$("fpfilter").addEventListener("change", e => { FPF = e.target.value; if (FP) drawFrames(); });
+$("fpsize").addEventListener("change", e => { try { localStorage.setItem("efh.fpsize", e.target.value); } catch (e2) {} if (FP) drawFrames(); else fpSizeApply(); });
+$("fpselshown").addEventListener("click", () => {
+  const closed = new Set([...document.querySelectorAll("#fpbody .fpgroup.shut")].map(x => x.dataset.role));
+  for (const [g, f] of fpShown()) if (!closed.has(g.role)) FPSEL.add(f.key);
+  fpSelBar();
+});
+$("fpselclear").addEventListener("click", () => { FPSEL.clear(); FPLAST = null; fpSelBar(); });
+$("fpselbar").addEventListener("click", e => { const b = e.target.closest("[data-act]"); if (b) fpBatch(b.dataset.act); });
+fpSizeApply();
 function fpView(k){ FPV = {k, crop: false}; $("fpview").classList.add("on"); fpViewDraw(); }
 function fpViewDraw(){
-  const all = fpAll(), i = all.findIndex(([g, f]) => f.key === FPV.k); if (i < 0) return;
+  let all = fpShown(), i = all.findIndex(([g, f]) => f.key === FPV.k);
+  if (i < 0){ all = fpAll(); i = all.findIndex(([g, f]) => f.key === FPV.k); }
+  if (i < 0) return;
   const [g, f] = all[i];
   $("fpvimg").src = fpUrl(f.key, FPV.crop ? "crop" : "big");
   $("fpvname").textContent = `${g.title} · ${f.name}` + (f.sec ? " · " + tlExp(f.sec) : "") +
+    (f.fnum != null ? " · f/" + fpF(f.fnum) : "") + (f.iso != null ? " · ISO " + f.iso : "") +
     (f.status && FP_ST[f.status] ? " · last run: " + (f.note || FP_ST[f.status][0]) : "") + `  (${i + 1}/${all.length})`;
   $("fpvseg").innerHTML = fpSegHtml(g, f);
   $("fpvcrop").textContent = FPV.crop ? "whole frame" : "1:1 limb";
 }
 function fpStep(d){
-  const all = fpAll(), i = all.findIndex(([g, f]) => f.key === FPV.k);
+  let all = fpShown(), i = all.findIndex(([g, f]) => f.key === FPV.k);
+  if (i < 0){ all = fpAll(); i = all.findIndex(([g, f]) => f.key === FPV.k); }
   const n = all[Math.min(all.length - 1, Math.max(0, i + d))]; if (n){ FPV.k = n[1].key; fpViewDraw(); }
 }
 $("fpvprev").addEventListener("click", () => fpStep(-1));
@@ -2395,10 +2584,11 @@ function drawSurvey(){
   svAutoApply(j, g);
   const pend = j.roles_pending || {};
   const nC = Object.values(pend).filter(r => r.role === "contact").length;
-  const nO = Object.values(pend).filter(r => r.role === "off").length;
+  const nO = Object.values(pend).filter(r => r.role === "off" && r.kind !== "outside").length;
+  const nOut = Object.values(pend).filter(r => r.role === "off" && r.kind === "outside").length;
   const nOn = Object.values(pend).filter(r => r.role === "on").length;
   const open = svOpen();
-  const nDo = open.length + (nC ? 1 : 0) + (nO ? 1 : 0) + (nOn ? 1 : 0);
+  const nDo = open.length + (nC ? 1 : 0) + (nO ? 1 : 0) + (nOn ? 1 : 0) + (nOut ? 1 : 0);
   // the verdict
   const V = $("svverdict");
   let cls, ic, tt, tx;
@@ -2432,8 +2622,11 @@ function drawSurvey(){
          (done ? `<span class="svok">\u2713 set</span>` : `<button class="mini" data-svset="${x.id}" data-v="${svEsc(x.value)}">Apply</button>`) + `</div>`;
   }
   if (nC) h += `<div class="svrow"><div class="svtx"><b>${nC} frame${nC > 1 ? "s" : ""} as contact frame${nC > 1 ? "s" : ""}</b>` +
-       `<span class="svwhy">They look like diamond ring or beads, so they leave the stack and set the camera clock instead. Marked on their cards in Frames below.</span></div>` +
+       `<span class="svwhy">They look like diamond ring or beads, or were shot at a camera setting used only at the start or end of the set; as contact frames they leave the stack and set the camera clock instead. Each card in Frames below says why.</span></div>` +
        `<button class="mini" data-svframes="contact">Apply</button></div>`;
+  if (nOut) h += `<div class="svrow"><div class="svtx"><b>Switch off ${nOut} frame${nOut > 1 ? "s" : ""} shot outside totality</b>` +
+       `<span class="svwhy">Shot minutes away from the totality frames (tests, partial phase); each card in Frames below says when. The run leaves them out by itself, so this only shows it here.</span></div>` +
+       `<button class="mini" data-svframes="outside">Apply</button></div>`;
   if (nO) h += `<div class="svrow"><div class="svtx"><b>Switch off ${nO} blurred frame${nO > 1 ? "s" : ""}</b>` +
        `<span class="svwhy">The Moon's edge is much wider in them than in the sharp frames (shake, wind, seeing); each card in Frames below gives the measured width. Every exposure keeps at least one frame.</span></div>` +
        `<button class="mini" data-svframes="off">Apply</button></div>`;
@@ -2474,7 +2667,7 @@ function drawSurvey(){
   box._items = j.items;
   $("svcount").textContent = `(${j.items.length})`;
   $("svnote").textContent = j.pending
-    ? (j.waiting ? "· waits for the run to finish" : (j.total ? (j.phase === "raw" ? `· measuring sharpness on the raw files ${j.done}/${j.total}` : `· reading the previews ${j.done}/${j.total}`) : "· reading…"))
+    ? (j.waiting ? "· waits for the run to finish" : (j.total ? (j.phase === "raw" ? `· measuring sharpness on the raw files ${j.done}/${j.total}` : j.phase === "ladder" ? `· checking the exposure times ${j.done}/${j.total}` : `· reading the previews ${j.done}/${j.total}`) : "· reading…"))
     : "";
   SV_N = nDo + (g.limits || []).length; tab1Badge();
 }
@@ -2539,7 +2732,8 @@ $("optpanel").addEventListener("change", e => {
 async function svApplyFrames(kind){
   const pend = (SV && SV.roles_pending) || {}, roles = {}, set = {}, why = {};
   for (const [n, r] of Object.entries(pend)){
-    if (kind && r.role !== kind) continue;
+    if (kind === "outside" ? !(r.role === "off" && r.kind === "outside")
+                           : (kind && (r.role !== kind || (kind === "off" && r.kind === "outside")))) continue;
     if (r.role === "on"){ set[n] = "auto"; why[n] = ""; continue; }
     if (r.role === "off") set[n] = "off"; else roles[n] = r.role;
     why[n] = "survey: " + (r.why || "");
@@ -2963,7 +3157,45 @@ function runTick(){
   }
 }
 let RUN_STARTED_KIND = "";
+/* SOUNDS WHEN A JOB ENDS (2026-12-07). Made in the page (Web Audio), no
+   files: a soft rising chime when a job of SFX_MIN_S or more is finished,
+   a low falling tone when a job fails or the run stops itself. A cancelled
+   job is silent. The audio is unlocked by the first click on the page
+   (browsers do not let a page start sound on its own). */
+const SFX_MIN_S = 20;
+let SFX_CTX = null;
+function sfxOn(){ try { return localStorage.getItem("efh.sfx") !== "0"; } catch (e) { return true; } }
+function sfxCtx(){
+  if (!SFX_CTX){ const C = window.AudioContext || window.webkitAudioContext; if (!C) return null; try { SFX_CTX = new C(); } catch (e) { return null; } }
+  if (SFX_CTX.state === "suspended") SFX_CTX.resume().catch(() => {});
+  return SFX_CTX;
+}
+document.addEventListener("pointerdown", () => { if (sfxOn()) sfxCtx(); }, {once: true, capture: true});
+function sfxNote(ac, t0, f, dur, type, peak){
+  const o = ac.createOscillator(), g = ac.createGain();
+  o.type = type; o.frequency.setValueAtTime(f, t0);
+  g.gain.setValueAtTime(0.0001, t0);
+  g.gain.exponentialRampToValueAtTime(peak, t0 + 0.012);
+  g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+  o.connect(g); g.connect(ac.destination); o.start(t0); o.stop(t0 + dur + 0.05);
+}
+function sfxPlay(kind){
+  if (!sfxOn()) return;
+  const ac = sfxCtx(); if (!ac) return;
+  const t = ac.currentTime + 0.03;
+  if (kind === "done"){
+    // two bell-like notes, a fourth apart, with a quiet octave above each
+    [[659.3, 0], [880.0, 0.16]].forEach(([f, dt]) => {
+      sfxNote(ac, t + dt, f, 1.1, "sine", 0.16); sfxNote(ac, t + dt, 2 * f, 0.5, "sine", 0.03);
+    });
+  } else if (kind === "fail"){
+    [[220.0, 0], [164.8, 0.22]].forEach(([f, dt]) => sfxNote(ac, t + dt, f, 0.45, "triangle", 0.22));
+  }
+}
 function runStop(mark, note){
+  const _sfxT = RUN_BASE ? RUN_BASE.e + (Date.now()/1000 - RUN_BASE.at) : 0;
+  if (mark === "\u2713" && _sfxT >= SFX_MIN_S) sfxPlay("done");
+  else if (mark === "\u2715" || (mark === "\u25a0" && /^stopped/.test(note || ""))) sfxPlay("fail");
   const cb = $("cancelrun"); if (cb) cb.style.display = "none";
   if (RUNTICK) clearInterval(RUNTICK);
   RUNTICK = null;
@@ -3503,12 +3735,17 @@ async function rgRun(force){
     RG.key = key; RG.last = j;
     if (rgKey() !== key){ rgShow("", "Picture check: the look changed, checking again"); rgSchedule(3000); return; }
     if (j.level === "ok"){ rgShow("ok", "Picture check: no rings round the Moon."); return; }
+    // THE MOON'S EDGE (2026-12-07): from the run's own measurement, see server _moon_edge_check
+    const edgeTx = j.moon_edge
+      ? `The exposures' Moons scatter by ${j.moon_edge.scatter_px.toFixed(0)} px (rms) about their common track, more than the ${j.moon_edge.limit_px.toFixed(0)} px a clean Moon edge allows: the edge can show doubled or soft. That is in the stack, not the look; the log's \u201clunar track\u201d line and the links between the exposures show where.`
+      : "";
+    if (!j.rings.length){ rgShow("warn", "Picture check: " + edgeTx); drawRunNotes(); return; }
     const at = j.rings.map(x => x.at.toFixed(2) + " R").filter((v, i, a) => a.indexOf(v) === i).join(", ");
     const why = j.source === "look"
       ? "The look makes them: lower Detail, or pick a softer look (the looks named \u201csoft\u201d)."
       : "They are in the stack itself, where one exposure takes over from the next, so no look removes them. Check your result (below) says what to try.";
-    rgShow("warn", "Picture check: rings round the Moon at " + at + ". " + why);
-    if (j.source !== "look") drawRunNotes();
+    rgShow("warn", "Picture check: rings round the Moon at " + at + ". " + why + (edgeTx ? " " + edgeTx : ""));
+    if (j.source !== "look" || j.moon_edge) drawRunNotes();
   } catch (e) { rgShow("", "Picture check: not possible now"); }
   finally { RG.busy = false; $("rgbtn").disabled = !ready; }
 }
@@ -8362,6 +8599,11 @@ async function settingsLoad(path){
 }
 
 $("start").addEventListener("click", startRun);
+$("sfxon").checked = sfxOn();
+$("sfxon").addEventListener("change", e => {
+  try { localStorage.setItem("efh.sfx", e.target.checked ? "1" : "0"); } catch (e2) {}
+  if (e.target.checked) sfxPlay("done");
+});
 $("cancelrun").addEventListener("click", async () => {
   const b = $("cancelrun"); b.disabled = true; b.textContent = "Cancelling…";
   try {
@@ -8849,7 +9091,7 @@ function sCovered(sep, rm){
 function sZoom(img, cap){ img.addEventListener("click", () => { $("elboximg").src = img.src; $("elboxcap").textContent = cap || ""; $("elbox").classList.add("on"); }); }
 
 /* 1. the eclipse against time */
-// THE PICTURE AS LIGHT ON THE SKY (lab, 2026-11-24): the picture with its own
+// THE PICTURE AS LIGHT ON THE SKY (2026-11-24): the picture with its own
 // sky taken off, so that drawn with "screen" its sky vanishes into the drawn sky
 // and only the light of the corona is added. The sky level: per channel, the 5th
 // percentile of the pixels beyond 1.6 Sun radii. SUBTRACTED AS LIGHT (linear),

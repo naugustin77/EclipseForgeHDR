@@ -411,8 +411,9 @@ def _pil(path, full=False, mode="strong"):
 
 
 def preview(path, kind, cache_dir, mode="strong"):
-    """JPEG file for a frame: kind "thumb" (240 px), "big" (1600 px) or "crop"
-    (a 1:1 window of 900 px on the disc). Cached by path, size and date."""
+    """JPEG file for a frame: kind "thumb" (240 px), "mid" (480 px, for the
+    larger cards of the Frames panel), "big" (1600 px) or "crop" (a 1:1 window
+    of 900 px on the disc). Cached by path, size and date."""
     st = os.stat(path)
     h = hashlib.sha1(f"{os.path.abspath(path)}|{st.st_size}|{st.st_mtime_ns}|{kind}|{mode}|4".encode()).hexdigest()[:20]
     os.makedirs(cache_dir, exist_ok=True)
@@ -437,7 +438,7 @@ def preview(path, kind, cache_dir, mode="strong"):
         y0 = int(min(max(cy - s // 2, 0), max(H - s, 0)))
         im = im.crop((x0, y0, x0 + min(s, W), y0 + min(s, H)))
     else:
-        n = 240 if kind == "thumb" else 1600
+        n = 240 if kind == "thumb" else 480 if kind == "mid" else 1600
         im.thumbnail((n, n))
     im.save(out, quality=92)
     return out

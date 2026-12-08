@@ -1,4 +1,4 @@
-__version__ = "0.34.0"
+__version__ = "0.35.0"
 
 # 0.23.3 changes the SHARED PEDESTAL for any file whose header reports no black
 # level (every FITS, normally): fits.py stops reading OFFSET as one, and the fit
@@ -388,6 +388,14 @@ CACHE_FAMILIES = (
     # and settings of older versions keep working under their current names
     # (oldnames.py).
     frozenset({"0.34.0"}),
+    # 0.35.0 changes the stack for sets whose ISO or aperture changes (tiers by
+    # camera settings), for a camera re-pointed by hand (each frame turned and
+    # placed by its own pointing, frames far apart counted only where they have
+    # data), for frames outside totality (left out), for links between the
+    # exposures (checked against their Moons) and for frames a registering
+    # program already placed (no longer moved). Its own family: one re-stack
+    # per folder.
+    frozenset({"0.35.0"}),
 
 )
 

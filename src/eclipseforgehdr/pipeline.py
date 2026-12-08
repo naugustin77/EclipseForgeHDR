@@ -952,6 +952,10 @@ PAIR_CORONA_TOL = 4.0
 # the moon-free cross-tier link is used only when its correlation peak stands
 # this far above the rest of the surface (robust sigmas); see corona_shift_moonfree
 MOONFREE_MIN_Q = 30.0
+# LINKS CHECKED AGAINST THE MOON (2026-12-05): a link between two
+# exposures may differ from what their Moons give by this much (half-res px)
+# plus half the Moon's own travel between them (relative to the corona).
+MOON_LINK_TOL = 3.0
 # A CHANGE TO HOW THE STACK IS BUILT, INSIDE ONE VERSION (2026-11-12).
 # The cache is reused while the options and the version match, so a fix to the
 # alignment or the merge inside a version that is already installed was silently not
@@ -977,7 +981,19 @@ MOONFREE_MIN_Q = 30.0
 #     rule (a turn only one exposure shows is refused and the set stacked again).
 #     None of these writes a cache key of its own, so a stack made before them
 #     was reused as it stood (0.34.0, 2026-12-02).
-STACK_BUILD = 13
+# 14: frames shot outside totality left out (totality.py), tiers by camera
+#     settings, links between exposures checked against the tiers' Moons
+#     (2026-12-05).
+# 15: an exposure with no link at all placed by its Moon (2026-12-05).
+# 16: (withdrawn: one common turn rate inside the exposures, the wrong model).
+# 17: camera re-pointed by hand: each frame turned and placed by its own pointing,
+#     frames far apart counted only where they have data, the sky gradient refused
+#     when it would run away anywhere in the frame (2026-12-05).
+# 18: re-pointed sets: the turns between exposures only from the frames' rolls
+#     (2026-12-06).
+# 19: frames kept as their writer registered them are not moved by the corona
+#     re-alignment (2026-12-07).
+STACK_BUILD = 19
 # The same threshold for the "mixed" setting, which is the user asking for the
 # Moon wherever the corona is thin and the corona only where it is solid. The
 # criterion is the MEASURED coverage of the pair's common corona, not the
@@ -1817,7 +1833,140 @@ def _corona_polish(a, sa, b, sb, cy, cx, R, d0, search=8):
             "c0": float(cc[pd, pd]), "c1": float(cc[ky, kx]), "border": bool(border)}
 
 
-def _pfm_rate_prepass(paths, epoch, sz=1200, bright=None, bright_info=None):
+_AP_PAIR_DT = 8.0          # s: an aperture pair is two frames shot this close in time
+_AP_MIN_SPAN = 0.03        # the curve must vary this much across the frame to be worth a correction
+_AP_MAX_SPREAD = 0.04      # the pairs must agree this well
+_AP_GATE_FRAMES = 10       # reference-aperture frames whose Moons tell whether the camera was re-pointed
+
+
+def _aperture_curve(fa, fb, epoch, expo, max_pairs=6):
+    """THE LIGHT OF ONE APERTURE AGAINST ANOTHER, ACROSS THE FRAME (2026-12-06).
+
+    A lens does not pass (f_ref / f)^2 times the light when its aperture
+    changes, and not the same factor everywhere in the frame: opened up it
+    vignettes more. On a test set (f/4 against f/5.6, 2.0x by the
+    f-numbers) pairs of frames shot 1-6 s apart gave 1.61x at the frame's
+    centre falling to 1.33x in its corners, the same curve in three
+    pointings (1.1-1.9 % about a curve in the distance from the FRAME centre;
+    2-7 % about one in the distance from the Sun), while shutter and ISO
+    steps held to 1 % everywhere. One factor per exposure cannot express
+    that: where the f/4 exposures took over, the merge stepped by up to 25 %
+    (arcs and blocks round the Sun), and the per-channel fit, given a slope
+    and an offset to explain a curve, set those exposures 50 % low in the
+    outer field.
+
+    fa, fb: frames at the aperture in question and at the reference
+    aperture; epoch: {frame: s}; expo: {frame: seconds x ISO}. Pairs (a, b)
+    shot within _AP_PAIR_DT are compared where both are unclipped and clear
+    of the Moon, b moved onto a by their Moons, in 16 x 16 px blocks, binned
+    by the distance from the frame centre (0 centre, 1 corner). Returns
+    ((c0, c1, c2), info) with V(r) = c0 + c1 r^2 + c2 r^4 the light of
+    aperture a over aperture b, or (None, reason)."""
+    cand = []
+    for a in fa:
+        ta = epoch.get(a)
+        if ta is None or not expo.get(a):
+            continue
+        near = [(abs(epoch[b] - ta), b) for b in fb if epoch.get(b) is not None and expo.get(b)]
+        if near:
+            dt, b = min(near)
+            if dt <= _AP_PAIR_DT:
+                cand.append((dt, a, b))
+    cand.sort()
+    if len(cand) < 2:
+        return None, f"{len(cand)} pair(s) of frames shot within {_AP_PAIR_DT:.0f} s"
+    nb = 12
+    curves, pts, radii, long_half = [], [], [], 1.0
+
+    def _blocks(path):
+        rf = open_frame(path)
+        b = rf.bayer
+        h, w = b.shape
+        k = 16
+        hh, ww = h // k * k, w // k * k
+        blk = b[:hh, :ww].reshape(hh // k, k, ww // k, k)
+        lum2 = b[: h // 2 * 2, : w // 2 * 2].reshape(h // 2, 2, w // 2, 2).mean(axis=(1, 3)).astype(np.float32)
+        return blk.mean(axis=(1, 3)).astype(np.float32), blk.max(axis=(1, 3)), float(rf.sat_level), _frame_moon_fit(lum2), (h, w)
+
+    for dt, a, b in cand[:max_pairs]:
+        try:
+            A, Amax, sla, ma, shp = _blocks(a)
+            B, Bmax, slb, mb, _ = _blocks(b)
+        except Exception:
+            continue
+        if ma is None or mb is None or A.shape != B.shape:
+            continue
+        # half-res Moon positions -> blocks of 16 full-res px
+        d = ((ma[0] - mb[0]) / 8.0, (ma[1] - mb[1]) / 8.0)
+        Bs = ndimage.shift(B, d, order=1, mode="constant", cval=np.nan)
+        Bm = ndimage.shift(Bmax.astype(np.float32), d, order=0, mode="constant", cval=np.inf)
+        yy, xx = np.mgrid[0:A.shape[0], 0:A.shape[1]].astype(np.float32)
+        rs = np.hypot(yy - ma[0] / 8.0, xx - ma[1] / 8.0) / max(ma[2] / 8.0, 1e-6)
+        rf_ = np.hypot(yy - (A.shape[0] - 1) / 2.0, xx - (A.shape[1] - 1) / 2.0) / (0.5 * np.hypot(*A.shape))
+        ok = (np.isfinite(Bs) & (Amax < 0.8 * sla) & (Bm < 0.8 * slb) & (A > 24.0) & (Bs > 24.0) & (rs > 1.35))
+        if ok.sum() < 2000:
+            continue
+        ratio = A / np.maximum(Bs, 1e-6) / (expo[a] / expo[b])
+        bi = np.clip((rf_ * nb).astype(int), 0, nb - 1)
+        curves.append([float(np.median(ratio[ok & (bi == q)])) if (ok & (bi == q)).sum() >= 50 else np.nan
+                       for q in range(nb)])
+        pts.append((float(epoch[a]), float(ma[0]), float(ma[1])))
+        radii.append(float(ma[2]))
+        long_half = 0.5 * max(shp)
+    if len(curves) < 2:
+        return None, f"{len(curves)} usable pair(s)"
+    # WAS THE CAMERA RE-POINTED BY HAND? Only there does the curve land at
+    # another place of the picture in every pointing, where no correction per
+    # exposure can follow it; the caller acts on that (info["repointed"]).
+    # The pairs alone cannot tell: they come in a few bursts, and a line runs
+    # through two bursts whatever happened between them (test set: 5 pairs in
+    # 2 bursts, 12 px off a line with the camera moved twice). So the Moons
+    # of up to _AP_GATE_FRAMES frames at the reference aperture, spread evenly
+    # over the shoot, are added (discs within 10 % of the pairs' radius).
+    from . import rotation as _rotm_
+    _rm = float(np.median(radii)) if radii else None
+    _seen = {round(t_, 3) for t_, _, _ in pts}
+    _tb = sorted((float(epoch[b]), b) for b in fb if epoch.get(b) is not None)
+    if _rm and len(_tb) > 0:
+        _pick = sorted({int(round(i_)) for i_ in np.linspace(0, len(_tb) - 1, min(_AP_GATE_FRAMES, len(_tb)))})
+        for i_ in _pick:
+            t_, b = _tb[i_]
+            if round(t_, 3) in _seen:
+                continue
+            try:
+                mb = _blocks(b)[3]
+            except Exception:
+                continue
+            if mb is not None and abs(mb[2] / _rm - 1.0) <= 0.10:
+                pts.append((t_, float(mb[0]), float(mb[1])))
+                _seen.add(round(t_, 3))
+    _lin = _rotm_.repoint_px(pts)
+    _repointed = bool(_lin is not None and _lin > _rotm_.REPOINT_FRAC * long_half)
+    C = np.array(curves)
+    npair = np.isfinite(C).sum(0)
+    med = np.array([np.nanmedian(C[:, q]) if npair[q] >= 2 else np.nan for q in range(nb)])
+    use = np.isfinite(med)
+    if use.sum() < 6:
+        return None, "the pairs cover too little of the frame"
+    spread = float(np.nanmedian(np.nanmax(np.abs(C[:, use] / med[use] - 1.0), axis=0)))
+    if spread > _AP_MAX_SPREAD:
+        return None, f"the pairs disagree by {100 * spread:.0f} %"
+    r = (np.arange(nb) + 0.5) / nb
+    M = np.stack([np.ones(nb), r ** 2, r ** 4], 1)
+    c = np.linalg.lstsq(M[use], med[use], rcond=None)[0]
+    fit = M @ c
+    rms = float(np.sqrt(np.mean((fit[use] / med[use] - 1.0) ** 2)))
+    v0, v1 = float(c[0]), float(c.sum())
+    info = {"pairs": int(len(curves)), "centre": round(v0, 3), "corner": round(v1, 3), "spread": round(spread, 4),
+            "fit_rms": round(rms, 4), "repointed": _repointed, "bins": [None if not np.isfinite(x) else round(float(x), 3) for x in med]}
+    if not (v0 > 0 and v1 > 0 and rms < 0.03):
+        return None, "no smooth curve through the pairs"
+    if abs(v1 / v0 - 1.0) < _AP_MIN_SPAN:
+        return None, f"the same everywhere in the frame ({v0:.2f}x): nothing to level"
+    return (float(c[0]), float(c[1]), float(c[2])), info
+
+
+def _pfm_rate_prepass(paths, epoch, sz=1200, bright=None, bright_info=None, repointed_only=False):
     """The Moon's velocity against the corona (half-res px/s, (vy, vx)),
     measured ONCE on one tier before stacking, or (None, reason).
 
@@ -1863,6 +2012,13 @@ def _pfm_rate_prepass(paths, epoch, sz=1200, bright=None, bright_info=None):
     if len(fr) < 3:
         return None, f"Moon found in {len(fr)} of {len(paths)} frames"
     ps = sorted(fr, key=lambda q: fr[q][0])
+    if repointed_only:
+        # the second try (whole frame as the window) is for a camera re-pointed
+        # by hand only: its Moons lie off one drift line
+        from . import rotation as _rotm_
+        _lin = _rotm_.repoint_px([(fr[q][0], fr[q][3][0], fr[q][3][1]) for q in ps])
+        if _lin is None or _lin <= _rotm_.REPOINT_FRAC * max(fr[ps[0]][1].shape):
+            return None, "the frames lie on one drift line (camera not re-pointed)"
     ref = ps[len(ps) // 2]                      # middle in time: shortest lags
     tr, lr, sr, mr = fr[ref]
     rc, y0, x0 = crop_around(lr, mr[0], mr[1], min(sz, min(lr.shape)))
@@ -4929,6 +5085,25 @@ def remove_sky_gradient(wd, cy, cx, R, extent_R, stats, progress):
                      f"implausible", None)
         stats["sky_gradient"]["applied"] = False
         return
+    # ... NOR ANYWHERE ELSE IN THE FRAME (2026-12-05). The model is fitted
+    # on the sky beyond the corona and applied to every pixel. With the Sun far
+    # off-centre that sky lies on one side only, and a quadratic fitted there
+    # runs away on the other: on a test set (Sun at 72 % of the width, fitted
+    # beyond 5.9 R) it spanned 1.33x / 1.39x / 1.26x where it was fitted and
+    # took green/red from 5.2 at the left edge to 0.3 at the right. The span
+    # over the whole frame is held to the same factor of two.
+    try:
+        _Aall = _design(np.broadcast_to(Xg, (h, w)).ravel()[::7], np.broadcast_to(Yg, (h, w)).ravel()[::7])
+        _amp_all = max(float(np.ptp(_Aall @ cc_)) for cc_ in coeffs)
+    except Exception:
+        _amp_all = amp
+    stats["sky_gradient"]["ratio_whole_frame"] = float(np.exp(_amp_all))
+    if _amp_all > 0.7:
+        progress.log(f"[warn] sky gradient not applied: fitted on the sky beyond {r_fit:.1f} R it spans "
+                     f"{np.exp(amp):.2f}x there but {np.exp(_amp_all):.1f}x across the whole frame "
+                     f"(the Sun is far off-centre, the fit runs away on the other side)", None)
+        stats["sky_gradient"]["applied"] = False
+        return
     if amp < 0.02 or sig < 8.0:
         progress.log(f"sky gradient: {np.exp(amp):.3f}x ({sig:.0f} sigma), below "
                      f"threshold, left alone", None)
@@ -5523,6 +5698,18 @@ def refraction_squash(alt_deg, height_m=None):
     return float(k * (_ref(alt_deg - d) - _ref(alt_deg + d)) / (2 * d))
 
 
+def _shift_cover(shape, d, margin=0):
+    """Where an image moved by d = (dy, dx) with ndimage.shift still shows its
+    own pixels (not the filling at the edge), `margin` px inside that."""
+    H, W = shape
+    y0, y1 = max(0, int(np.ceil(d[0])) + margin), min(H, H + int(np.floor(d[0])) - margin)
+    x0, x1 = max(0, int(np.ceil(d[1])) + margin), min(W, W + int(np.floor(d[1])) - margin)
+    m = np.zeros(shape, bool)
+    if y1 > y0 and x1 > x0:
+        m[y0:y1, x0:x1] = True
+    return m
+
+
 def _place(img, dy, dx, order=1, mode="nearest", cval=0.0, unsq=None, origin=(0.0, 0.0), scale=1.0):
     """ndimage.shift(img, (dy, dx)) with the un-squash folded in, when there
     is one: out[o] = in[S^-1 (o - C) + C - s]. `origin` is where this image's
@@ -5559,6 +5746,11 @@ def _cp_clip(cmax, cp):
         return cmax
     k = int(np.ceil(max(np.hypot(*cp[0]), np.hypot(*cp[2]))))
     return ndimage.maximum_filter(cmax, size=2 * k + 1) if k > 0 else cmax
+
+
+_COV_FRAC = 0.10                 # frames of one exposure lying this share of the long side apart: counted by coverage
+_COV_RAMP = 0.04                 # a frame's weight rises from its edge over this share of the long side
+_ROT_LINK_ERR_MAX_DEG = 0.15     # a pairwise turn between two exposures counts when measured this well
 
 
 class RotationRerun(Exception):
@@ -5598,7 +5790,7 @@ def _run_once(folder, progress: Progress, crop_pc=1600, denoise="off",
                    align_filter=align_filter, align_corr=align_corr,
                    intra_lock=intra_lock, partialconv=partialconv,
                    colour_planes=colour_planes, align_mode=align_mode)
-    # THE NOISE MAP (lab, 2026-11-23): every tier is also stacked from its
+    # THE NOISE MAP (2026-11-23): every tier is also stacked from its
     # frames in two interleaved halves A and B; (A - B), scaled to the noise of
     # the full stack, holds no corona at all, only noise. It goes through the
     # merge with the merge's own weights, which gives one honest realisation of
@@ -5730,6 +5922,42 @@ def _run_once(folder, progress: Progress, crop_pc=1600, denoise="off",
     for p in paths:
         sec, iso, ts = read_exif(p)
         meta[p] = {"sec": sec, "iso": iso, "ts": ts}
+    # FRAMES OUTSIDE TOTALITY (2026-12-05; totality.py). Tests and
+    # partial-phase frames shot minutes away from the totality frames are left
+    # out here, by their clocks and, with the site saved, by the predicted
+    # contacts. On a tripod test set seven of them (6 to 42 min before
+    # totality, five at another focal length) made the shoot read as 45 min
+    # long, put the Moon's reference moment 20 min before totality and stopped
+    # the run on contradicting links; switched off by hand, the shoot read
+    # 2 min 47 s. Frames forced in by the user stay.
+    if not _sub:
+        _bn = {os.path.basename(p): p for p in paths}
+        try:
+            from . import totality as _tot
+            from .observer import load as _site_load
+            from .timeline import epoch_of as _eo
+            _tz = _tot.split({n: (_eo(meta[p]["ts"]) if meta[p]["ts"] else None) for n, p in _bn.items()},
+                             {n: meta[p]["ts"] for n, p in _bn.items()}, _site_load(folder))
+        except Exception as _e:
+            _tz = None
+            progress.log(f"[odd] totality frames not checked ({_e})", None)
+        _outn = dict((_tz or {}).get("outside") or {})
+        for n in sorted(_outn):
+            if _bn[n] in _forced:
+                progress.log(f"{n} kept, forced in by you ({_outn.pop(n)})", None)
+        if _outn and len(paths) - len(_outn) >= 3:
+            progress.log(f"[warn] {len(_outn)} frame(s) shot outside totality left out "
+                         "(switch them off in Frames, or force them in there):", None)
+            for n in sorted(_outn):
+                progress.log(f"  {n}: {_outn[n]}", None)
+            paths = [p for p in paths if os.path.basename(p) not in _outn]
+            stats["outside_totality"] = _outn
+            stats["n_files"] = len(paths)
+        _clk = (_tz or {}).get("clock")
+        if _clk and _clk.get("from") != "site":
+            progress.log(f"camera clock: the frames fall in the predicted totality at UTC{_clk['offset_h']:+g}"
+                         + (f" (the site form says UTC{_clk['site_offset_h']:+g})"
+                            if _clk.get("site_offset_h") is not None else ""), None)
     tiers = {}
     # ONE TIER PER FRAME, when asked for.
     #
@@ -5757,6 +5985,62 @@ def _run_once(folder, progress: Progress, crop_pc=1600, denoise="off",
         for k, p in enumerate(sorted(paths, key=lambda q: (meta[q]["sec"], q))):
             tiers[float(meta[p]["sec"]) * (1.0 + k * 1e-9)] = [p]
         progress.log(f"one tier per frame: {len(tiers)} frames, no grouping", None)
+    elif _tm == "settings":
+        # TIERS BY CAMERA SETTINGS (2026-12-05). A camera that changes ISO
+        # and aperture along with the shutter (a tripod test set: 1/1000 s f/5.6
+        # ISO 200 up to 3 s f/2.8 ISO 800 in 1-stop steps, 1/2 s at three
+        # different apertures and ISOs) records the light of each frame in its
+        # three settings. By shutter speed alone, 1/2 s f/5.6 ISO 200 and 1/2 s
+        # f/4 ISO 400 land in one tier at a factor 4 apart. By measured
+        # brightness, the clipped long frames measured far off (2 s f/2.8
+        # ISO 400 at 41 % of what its settings give; the four 2 s ISO 800 frames
+        # spread over four tiers) and a bracket that got 13 % less light split
+        # off one-frame tiers. Here every combination of shutter, ISO and
+        # aperture is one tier, at the light its settings give: seconds at the
+        # most common ISO and f-number, so those tiers keep their own times.
+        # Light that changed between brackets is the per-frame gain's job, as
+        # with any grouping; the merge's calibration measures the steps.
+        from collections import Counter as _Ctr
+        _fnum = {}
+        for p in paths:
+            try:
+                _fnum[p] = float(read_camera_info(p).get("f_number") or 0.0) or None
+            except Exception:
+                _fnum[p] = None
+        _isov = {p: (float(meta[p]["iso"]) if meta[p]["iso"] else None) for p in paths}
+        _hf = all(_fnum[p] for p in paths if meta[p]["sec"])
+        _hi = all(_isov[p] for p in paths if meta[p]["sec"])
+        _combo = {}
+        for p in paths:
+            if not (meta[p]["sec"] and meta[p]["sec"] > 0):
+                continue
+            c = (round(float(meta[p]["sec"]), 9), round(_isov[p]) if _hi else None,
+                 round(_fnum[p], 1) if _hf else None)
+            _combo.setdefault(c, []).append(p)
+        _iref = _Ctr(c[1] for c, ps in _combo.items() for _ in ps).most_common(1)[0][0] if _combo else None
+        _fref = _Ctr(c[2] for c, ps in _combo.items() for _ in ps).most_common(1)[0][0] if _combo else None
+        _tinfo = {}
+        for c, ps in sorted(_combo.items()):
+            k = c[0] * ((c[1] / _iref) if _hi else 1.0) * (((_fref / c[2]) ** 2) if _hf else 1.0)
+            while k in tiers:
+                k *= 1.0 + 1e-9
+            tiers[k] = ps
+            _tinfo[k] = c
+        _by = ["shutter speed"] + (["ISO"] if _hi else []) + (["aperture"] if _hf else [])
+        _at = " and ".join(x for x in ((f"ISO {_iref:g}" if _hi else ""), (f"f/{_fref:g}" if _hf else "")) if x)
+        progress.log(f"tiers by camera settings: {len(tiers)} tiers from " + " and ".join(_by)
+                     + (f" (brightness given at {_at})" if _at else "")
+                     + ("" if (_hi and _hf) else "; the files do not all carry "
+                        + " and ".join(x for x, h in (("their ISO", _hi), ("their f-number", _hf)) if not h)
+                        + ", so it is left out of the grouping"), None)
+        _other = [k for k in sorted(_tinfo) if (_hi and _tinfo[k][1] != _iref) or (_hf and _tinfo[k][2] != _fref)]
+        if _other:
+            progress.log("  at other settings: " + ", ".join(
+                f"{_exp_name(_tinfo[k][0])}"
+                + (f" f/{_tinfo[k][2]:g}" if _hf else "") + (f" ISO {_tinfo[k][1]:g}" if _hi else "")
+                + f" = {_exp_name(k)} ({len(tiers[k])})" for k in _other), None)
+        stats["tier_settings"] = {f"{k:g}": {"sec": c[0], "iso": c[1], "f": c[2], "n": len(tiers[k])}
+                                  for k, c in _tinfo.items()}
     elif _tm == "measured":
         # TIERS BY MEASURED BRIGHTNESS (grouping.py): for headers whose times
         # are labels rather than exposures. The keys are seconds-like (scaled
@@ -5876,6 +6160,56 @@ def _run_once(folder, progress: Progress, crop_pc=1600, denoise="off",
     _pfm_on = (_pfm_env == "1" or (_pfm_env == ""
                and bool((stats.get("brackets") or {}).get("repeated"))))
     _pfm_ep = {p_: _epoch(meta[p_]["ts"]) for s_ in secs for p_ in tiers[s_]}
+    # APERTURES COMPARED ACROSS THE FRAME (2026-12-06; see _aperture_curve).
+    # Only with Tiers: By camera settings and more than one f-number in the
+    # set. The curve is measured and logged; with a camera re-pointed by hand
+    # the log says what to expect of those frames (rings where they take
+    # over) and what removes them (switching them off).
+    # NOT APPLIED BY DEFAULT. ECLIPSEFORGE_APERTURE_LEVEL=1 divides the other
+    # aperture's frames, as they are read, by the curve over its value at the
+    # frame's centre (re-pointed sets only). On the test set that made each
+    # f/4 exposure flat against the f/5.6 ones to 1-2 % (3-35 % before), but
+    # the picture's rings stayed: those exposures are also 4-6 % off in scale
+    # after the calibration and one of them is misregistered (frames clipped
+    # round the Moon in different pointings). Without the f/4 frames the
+    # merge is clean.
+    _apfix, _apmap = {}, {}
+    _ap_apply = os.environ.get("ECLIPSEFORGE_APERTURE_LEVEL", "").strip() == "1"
+    if _tm == "settings" and not _sub:
+        try:
+            _fl = {p_: (round(_fnum[p_], 1) if _fnum.get(p_) else None) for s_ in secs for p_ in tiers[s_]}
+            _fs = sorted({v_ for v_ in _fl.values() if v_})
+            if len(_fs) >= 2 and _fref in _fs:
+                _expo = {p_: float(meta[p_]["sec"]) * float(_isov[p_] or 1.0) for p_ in _fl if meta[p_]["sec"]}
+                _refp = [p_ for p_, v_ in _fl.items() if v_ == _fref]
+                for _fa in _fs:
+                    if _fa == _fref:
+                        continue
+                    _cf, _ci = _aperture_curve([p_ for p_, v_ in _fl.items() if v_ == _fa], _refp, _pfm_ep, _expo)
+                    if _cf is None:
+                        progress.log(f"aperture f/{_fa:g} against f/{_fref:g}: not compared across the frame ({_ci})", None)
+                        continue
+                    stats.setdefault("aperture_curve", {})[f"{_fa:g}"] = dict(_ci, ref=f"{_fref:g}",
+                                                                              applied=bool(_ap_apply and _ci["repointed"]))
+                    _msg = (f"aperture f/{_fa:g} against f/{_fref:g}, from {_ci['pairs']} pairs of frames shot "
+                            f"within {_AP_PAIR_DT:.0f} s: {_ci['centre']:.2f}x the light at the frame's centre, "
+                            f"{_ci['corner']:.2f}x in its corners ({(_fref / _fa) ** 2:.2f}x by the f-numbers; "
+                            f"the pairs agree to {100 * _ci['spread']:.1f} %)")
+                    if _ci["repointed"] and _ap_apply:
+                        _apfix[_fa] = _cf
+                        progress.log(_msg + f"; the f/{_fa:g} frames are levelled to their centre "
+                                            f"(ECLIPSEFORGE_APERTURE_LEVEL=1, a test)", None)
+                    elif _ci["repointed"]:
+                        progress.log("[warn] " + _msg + f". The camera was re-pointed, so this difference lies at "
+                                     f"another place of the picture in each pointing and one factor per exposure "
+                                     f"cannot follow it: expect rings and steps where the f/{_fa:g} exposures take "
+                                     f"over. Switching the f/{_fa:g} frames off removes them (Frames, Show: bracket "
+                                     f"frames not at f/{_fref:g})", None)
+                    else:
+                        progress.log(_msg, None)
+        except Exception as _e:
+            _apfix = {}
+            progress.log(f"[warn] apertures not compared across the frame ({_e})", None)
     _pfm_t = [v for v in _pfm_ep.values() if v is not None]
     _pfm_tref = 0.5 * (min(_pfm_t) + max(_pfm_t)) if _pfm_t else None
     # WHERE THE SHOOT SITS IN TOTALITY (0.28.1): with the site known, C2,
@@ -5975,7 +6309,35 @@ def _run_once(folder, progress: Progress, crop_pc=1600, denoise="off",
                 progress.log(f"Moon against the corona: {2 * np.hypot(*_pfm_v):.3f} px/s "
                              f"(median of {len(_got)} tier(s)); every tier placed with it{_vel}", None)
             else:
-                progress.log("Moon velocity not measured: each tier fits its own", None)
+                # A CAMERA RE-POINTED BY HAND (2026-12-05): the other frames,
+                # cut out at the reference frame's place, show another part of
+                # the sky in a 1200 px window (the "Moon positions" scattered by
+                # 380-430 px on a test set) and each exposure then fitted a rate of
+                # its own, 0.09 to 0.88 px/s where the eclipse elements give 0.25.
+                # With the whole frame as the window the corona is found wherever
+                # it lies (the same set at half size: 0.27, 0.22, 0.28 px/s).
+                # Only when the Moons lie off one drift line; a set that failed
+                # for another reason is treated as before.
+                for _vs in _vt:
+                    _v1, _i1 = _pfm_rate_prepass(tiers[_vs], _pfm_ep, sz=10 ** 6, repointed_only=True)
+                    if _v1 is None:
+                        progress.log(f"Moon velocity, whole frame as the window, {_exp_name(_vs)} tier: "
+                                     f"not measured ({_i1})", None)
+                        continue
+                    _got.append((_vs, _v1, _i1))
+                    progress.log(f"Moon against the corona on the {_exp_name(_vs)} tier (whole frame as the window): "
+                                 f"{2 * np.hypot(*_v1):.3f} px/s (dy {2 * _v1[0]:+.3f}, dx {2 * _v1[1]:+.3f}), "
+                                 f"{_i1['n']} frames over {_i1['span_s']:.0f} s, "
+                                 f"{2 * _i1['rms']:.2f} px about the line", None)
+                if _got:
+                    _pfm_v = (float(np.median([g[1][0] for g in _got])),
+                              float(np.median([g[1][1] for g in _got])))
+                    _pfm_vinfo = {"tiers": [float(g[0]) for g in _got], "whole_frame_window": True,
+                                  "each": [[round(2 * g[1][0], 4), round(2 * g[1][1], 4)] for g in _got]}
+                    progress.log(f"Moon against the corona: {2 * np.hypot(*_pfm_v):.3f} px/s (camera re-pointed: "
+                                 f"median of {len(_got)} tier(s)); every tier placed with it", None)
+                else:
+                    progress.log("Moon velocity not measured: each tier fits its own", None)
         except Exception as _e:
             progress.log(f"[warn] Moon velocity pre-pass failed ({_e}): each tier fits its own", None)
             _pfm_v = None
@@ -6171,6 +6533,37 @@ def _run_once(folder, progress: Progress, crop_pc=1600, denoise="off",
         except OSError:
             pass
     _rot_rows, _rot_tbest, _rot_intra = [], {}, {}
+    _repointed = set()      # exposures whose frames lie off a straight drift line (camera re-pointed by hand)
+    _cov_tiers = set()      # exposures stacked with each frame counted only where it has data (_cov_on)
+    _roll = {}              # frame -> its roll (rad), on one scale across the exposures (re-pointed sets)
+    _roll_meas = set()      # frames whose roll comes from their own measured turn (not the default 0, not lent)
+    _fpos = {}              # frame -> (time s, Moon y, Moon x) in its own raw frame, half-res
+
+    def _roll_like(q, R_half):
+        """The roll of the frame shot closest in time to q in the SAME pointing,
+        among the frames whose roll is known; None when there is none. Same
+        pointing: no further apart than the sky drifts in the time between
+        them (a fixed camera: the Moon's radius every 64 s) plus a little."""
+        if q not in _fpos:
+            return None
+        t0, y0, x0 = _fpos[q]
+        best_ = None
+        for k_, rl_ in _roll.items():
+            if k_ == q or k_ not in _fpos:
+                continue
+            t1, y1, x1 = _fpos[k_]
+            dt_ = abs(t1 - t0)
+            if dt_ > 30.0:
+                continue
+            if float(np.hypot(y1 - y0, x1 - x0)) > 1.3 * (R_half / 63.8) * dt_ + 0.06 * R_half:
+                continue
+            if best_ is None or dt_ < best_[0]:
+                best_ = (dt_, rl_)
+        return None if best_ is None else best_[1]
+    # HOW FAR A FRAME CAN MOVE INSIDE AN EXPOSURE (2026-12-05): the
+    # largest frame shift of the exposures whose frames were placed by their
+    # own Moons (full-res px), one entry per exposure; see _shift_of
+    _moved_moon = []
     _rot_bench = _rotm.bench_rate() if not _sub else None
     _rot_t0 = min(_pfm_t) if _pfm_t else None
     if _rot_bench:
@@ -6571,6 +6964,20 @@ def _run_once(folder, progress: Progress, crop_pc=1600, denoise="off",
         for p, bay, sat_level in raw_bayers:
             if flat_master is not None:
                 bay /= flat_master
+            if _apfix:
+                _fa = round(_fnum[p], 1) if _fnum.get(p) else None
+                if _fa in _apfix:
+                    _key = (_fa, bay.shape)
+                    if _key not in _apmap:
+                        _c0, _c1, _c2 = _apfix[_fa]
+                        _hh, _ww = bay.shape
+                        _r2 = (((np.arange(_hh, dtype=np.float32) - (_hh - 1) / 2.0) ** 2)[:, None]
+                               + ((np.arange(_ww, dtype=np.float32) - (_ww - 1) / 2.0) ** 2)[None, :]) \
+                            / np.float32((0.5 * np.hypot(_hh, _ww)) ** 2)
+                        _apmap[_key] = (np.float32(_c0) / (np.float32(_c0) + np.float32(_c1) * _r2
+                                                         + np.float32(_c2) * _r2 * _r2)).astype(np.float32)
+                        del _r2
+                    bay *= _apmap[_key]
             if _rot_bench and _rot_t0 is not None and _pfm_ep.get(p) is not None:
                 # bench only: the frame turned about its centre as an alt-az
                 # mount would turn it, by its clock time
@@ -6720,6 +7127,7 @@ def _run_once(folder, progress: Progress, crop_pc=1600, denoise="off",
         _tsp = (max(_tsp) - min(_tsp)) if len(_tsp) >= 2 else 0.0
         _glim = _intra_guard_limit(_rt, _tsp, _sz)
         _guarded = []
+        _far = []
         ref_crop, y0, x0 = crop_around(lums[best], cy, cx, _sz)
         acc_h = lums[best].copy()
         acc_b = bayers[best].copy()
@@ -6778,6 +7186,22 @@ def _run_once(folder, progress: Progress, crop_pc=1600, denoise="off",
                     dy, dx = _ey, _ex
                 _guarded.append((os.path.basename(p), 2 * _bad))
                 return dy, dx, "moon"
+            # BEYOND WHAT THE OTHER EXPOSURES MOVED (2026-12-05). A long
+            # frame without a Moon fit can lock on nothing: on a tripod test set
+            # one 2 s ISO 800 frame came out 1182 px from its reference and one
+            # 2 s ISO 400 frame 244 px, where every frame placed by its Moon
+            # moved at most 164 px over the whole shoot. With three exposures or
+            # more placed by their Moons, a frame moving more than 1.25 x their
+            # largest shift + 20 px is placed where its own disc (or brightness
+            # centre) puts it. A tracked set, whose frames hardly move, never
+            # reaches this in its exposures: they move as little as the others.
+            if len(_moved_moon) >= 3 and not _keep_reg:
+                _lim = 1.25 * max(_moved_moon) + 20.0
+                if 2.0 * float(np.hypot(dy, dx)) > _lim:
+                    _far.append((os.path.basename(p), 2.0 * float(np.hypot(dy, dx)),
+                                 2.0 * float(np.hypot(_ey, _ex)), _lim))
+                    if 2.0 * float(np.hypot(_ey, _ex)) <= _lim:
+                        return _ey, _ex, "moon"
             return dy, dx, _mode
 
         # FRAME BRIGHTNESS (transparency), 0.24. Haze or thin cloud passing,
@@ -6996,7 +7420,11 @@ def _run_once(folder, progress: Progress, crop_pc=1600, denoise="off",
         # the corona, fitted as one rate through the clock times, applied only
         # when rotation.decide() says it is there. Otherwise nothing changes.
         _rot_p = {}
+        _cov_on = False     # re-pointed camera: each frame counts only where it has real data
         _rcy, _rcx = centers[best]
+        for q_ in files:    # where each frame's Moon lay, and when (for _roll_like)
+            if q_ in centers and _pfm_ep.get(q_) is not None:
+                _fpos[q_] = (_pfm_ep[q_], centers[q_][0], centers[q_][1])
         if _rot_on and len(use) >= 2 and not _keep_reg and _rt:
             try:
                 _tb_ = _pfm_ep.get(best)
@@ -7008,7 +7436,7 @@ def _run_once(folder, progress: Progress, crop_pc=1600, denoise="off",
                     _span = max(abs(v) for v in _dts.values())
                     if math.radians(_rotm.RATE_MAX_DEG_MIN / 60.0) * _span * 2 * _rt >= _rotm.ROT_MIN_LIMB_PX:
                         _okb, _ = _rotm.valid_mask(lums[best], sats[best], _rcy, _rcx, _rt)
-                        _rows = []
+                        _rows, _rows_p, _rshift = [], [], {}
                         for p in _need:
                             if p not in _shifts:
                                 _shifts[p] = _shift_of(p)
@@ -7023,22 +7451,135 @@ def _run_once(folder, progress: Progress, crop_pc=1600, denoise="off",
                             _r = _rotm.measure(lums[best], _mv, _okb, _okm, _rcy, _rcx, _rt)
                             if _r is not None:
                                 _rows.append((_dts[p], _r["theta"], _r["err"]))
-                        _rot_rows.extend(_rows)
+                                _rows_p.append((p, _dts[p], _r["theta"], _r["err"]))
+                                _rshift[p] = (_r.get("ty", 0.0), _r.get("tx", 0.0))
+                        # A CAMERA RE-POINTED BY HAND (2026-12-05): its
+                        # frames lie off a straight drift line, and its roll
+                        # changes in steps with the pointing. Such an exposure
+                        # may turn its frames one by one (rotation.frame_turns);
+                        # an exposure of two frames goes by what the exposures
+                        # before it showed.
+                        _rpx = _rotm.repoint_px([(0.0, 0.0, 0.0)] + [(_dts[p], _shifts[p][0], _shifts[p][1])
+                                                                     for p in _need])
+                        if _rpx is not None:
+                            _rep_here = 2.0 * _rpx > _rotm.REPOINT_FRAC * 2.0 * max(lums[best].shape)
+                            if _rep_here:
+                                _repointed.add(s)
+                        else:
+                            _rep_here = bool(_repointed)
                         _fit = _rotm.fit_rate(_rows)
-                        _go, _why = _rotm.decide(_fit, list(_dts.values()), 2 * _rt)
-                        if _go and any(abs(float(s) - v_) < 1e-9 for v_ in _rot_veto):
-                            _go = False
-                            _why += "; refused: the other exposures do not turn, and a real turn is the camera's"
-                        _rot_intra[s] = {"rate_deg_min": (round(math.degrees(_fit["rate"]) * 60, 4)
-                                                          if _fit else None),
-                                         "err_deg_min": (round(math.degrees(_fit["err"]) * 60, 4)
-                                                         if _fit else None),
-                                         "applied": _go, "why": _why, "n_frames": len(_rows)}
-                        quality[s]["rotation"] = _rot_intra[s]
-                        if _go:
-                            _rot_p = {p: _fit["rate"] * _dts[p] for p in _need}
-                        progress.log(f"{_exp_name(s)}: frames turn {_why}"
-                                     + ("; turned back" if _go else ""), None)
+                        _ft, _ftwhy, _nlent = None, "", 0
+                        if _rep_here:
+                            # THE ROLL OF A POINTING IS ONE (2026-12-05): a frame whose
+                            # own turn cannot be measured (a long exposure, its corona
+                            # clipped: 0.2-0.6 deg of error where 0.03 is needed) takes the
+                            # roll of the frame shot closest in time in the same pointing,
+                            # from an exposure already stacked (_roll, _roll_like). Two
+                            # stars showed the roll constant to 0.02 deg within a pointing.
+                            _rb_ = 0.0 if not _roll else _roll_like(best, _rt)
+                            _meas = {q_: (th_, er_) for q_, _d2, th_, er_ in _rows_p
+                                     if er_ <= math.radians(_ROT_LINK_ERR_MAX_DEG)}
+                            if _rb_ is None:
+                                # the reference frame stands alone in its pointing: its roll
+                                # through this exposure's own frames whose pointing is known
+                                _via = [_roll_like(q_, _rt) + _meas[q_][0] for q_ in _meas
+                                        if _roll_like(q_, _rt) is not None]
+                                if _via:
+                                    _rb_ = float(np.median(_via))
+                            # a frame's own turn against the roll of its pointing, where
+                            # that is known: a clipped 1/2 s frame read +2.64 deg with a
+                            # small error where its pointing's roll (and two stars) gave
+                            # +0.91. More than 0.3 deg apart: the pointing's roll stands.
+                            _nover = 0
+                            if _rb_ is not None and _roll:
+                                for q_ in list(_meas):
+                                    _rl_ = _roll_like(q_, _rt)
+                                    if _rl_ is not None and abs((_rb_ - _rl_) - _meas[q_][0]) > 10.0 * _rotm.FRAME_ERR_FLOOR:
+                                        del _meas[q_]
+                                        _nover += 1
+                            _rows_u = []
+                            for q_ in _need:
+                                if q_ in _meas:
+                                    _rows_u.append((q_, _dts[q_], _meas[q_][0], _meas[q_][1]))
+                                elif _rb_ is not None:
+                                    _rl_ = _roll_like(q_, _rt)
+                                    if _rl_ is not None:
+                                        _rows_u.append((q_, _dts[q_], _rb_ - _rl_, _rotm.FRAME_ERR_FLOOR))
+                                        _nlent += 1
+                            if _rows_u:
+                                _ft, _ftwhy = _rotm.frame_turns(_rows_u, _fit, 2 * _rt)
+                                if _ft is not None:
+                                    for q_ in _need:
+                                        _ft.setdefault(q_, 0.0)
+                            if _rb_ is not None:
+                                _roll[best] = _rb_
+                                for q_, (th_, er_) in _meas.items():
+                                    _roll[q_] = _rb_ - th_
+                                    _roll_meas.add(q_)
+                        if _ft is not None and any(abs(float(s) - v_) < 1e-9 for v_ in _rot_veto):
+                            _ft = None
+                        if _ft is not None:
+                            # the rows of this exposure follow no rate: they stay out of the rate across the exposures
+                            _rot_intra[s] = {"rate_deg_min": None, "err_deg_min": None, "applied": True,
+                                             "per_frame": True, "why": _ftwhy, "n_frames": len(_rows),
+                                             "frames_deg": {os.path.basename(p): round(math.degrees(v), 3)
+                                                            for p, v in _ft.items()}}
+                            quality[s]["rotation"] = _rot_intra[s]
+                            _rot_p = {p: v for p, v in _ft.items() if v}
+                            # THE SHIFT FITTED WITH THE TURN (2026-12-05). Between two
+                            # frames of different roll a correlation is pulled toward the
+                            # Moon, and the lunar track then stands on a wrong rate (one
+                            # exposure read 0.09 px/s, another 0.88, where the eclipse
+                            # elements give 0.25): the frames lay 10-20 px off each other
+                            # at the stars. The fit that measures a frame's turn fits its
+                            # shift with it, on the corona alone; a frame whose turn was
+                            # measured (not lent) is placed by that.
+                            _nfix, _mfix = 0, 0.0
+                            for q_ in _need:
+                                if q_ in _meas and q_ in _rshift and q_ in _shifts:
+                                    _ty, _tx = _rshift[q_]
+                                    if not (np.isfinite(_ty) and np.isfinite(_tx)) or (_ty == 0.0 and _tx == 0.0):
+                                        continue
+                                    _shifts[q_] = (_shifts[q_][0] - _ty, _shifts[q_][1] - _tx, _shifts[q_][2])
+                                    _shifted.pop(q_, None)
+                                    if _pfm is not None and _mfit.get(q_) is not None and "c" in _pfm:
+                                        _pfm["c"][q_] = (_mfit[q_][0] + _shifts[q_][0], _mfit[q_][1] + _shifts[q_][1])
+                                    _nfix += 1
+                                    _mfix = max(_mfix, float(np.hypot(_ty, _tx)))
+                            if _nfix:
+                                progress.log(f"{_exp_name(s)}: {_nfix} frame(s) placed by the shift fitted with "
+                                             f"their turn (up to {2 * _mfix:.1f} px from the lunar track)", None)
+                            if not any(abs(v_) >= 1e-4 for v_ in _ft.values()):
+                                # NOTHING TO TURN (2026-12-07): the frames lie off one rate, but no
+                                # frame's own angle stood against its pointing's (a compact
+                                # camera's 1/320 s read "turned in steps ... +0.00, +0.00 deg")
+                                progress.log(f"{_exp_name(s)}: " + _ftwhy.replace(": turned in steps", "")
+                                             + " (camera re-pointed), but no frame's own turn is measurable "
+                                             "against its pointing: left alone", None)
+                            else:
+                                progress.log(f"{_exp_name(s)}: {_ftwhy} (camera re-pointed), each frame by its own "
+                                             f"measured angle: "
+                                             + ", ".join(f"{math.degrees(v):+.2f}" for v in _ft.values()) + " deg"
+                                             + (f"; {_nlent} of them taken from the frame shot next to it in the same "
+                                                f"pointing (its own turn is not measurable"
+                                                + (f", or, for {_nover}, far from its pointing's" if _nover else "") + ")"
+                                                if _nlent else ""), None)
+                        else:
+                            _rot_rows.extend(_rows)
+                            _go, _why = _rotm.decide(_fit, list(_dts.values()), 2 * _rt)
+                            if _go and any(abs(float(s) - v_) < 1e-9 for v_ in _rot_veto):
+                                _go = False
+                                _why += "; refused: the other exposures do not turn, and a real turn is the camera's"
+                            _rot_intra[s] = {"rate_deg_min": (round(math.degrees(_fit["rate"]) * 60, 4)
+                                                              if _fit else None),
+                                             "err_deg_min": (round(math.degrees(_fit["err"]) * 60, 4)
+                                                             if _fit else None),
+                                             "applied": _go, "why": _why, "n_frames": len(_rows)}
+                            quality[s]["rotation"] = _rot_intra[s]
+                            if _go:
+                                _rot_p = {p: _fit["rate"] * _dts[p] for p in _need}
+                            progress.log(f"{_exp_name(s)}: frames turn {_why}"
+                                         + ("; turned back" if _go else ""), None)
             except Exception as _e:
                 progress.log(f"[warn] {_exp_name(s)}: frame rotation not measured ({_e})", None)
                 _rot_p = {}
@@ -7073,6 +7614,39 @@ def _run_once(folder, progress: Progress, crop_pc=1600, denoise="off",
             _wsum_b = _up2(_wsum_h, acc_b.shape)
             acc_h *= _wsum_h
             acc_b *= _wsum_b
+        # EACH FRAME COUNTS WHERE IT HAS DATA (2026-12-05). A frame moved
+        # onto the reference frame is filled out to the frame's edge with its
+        # own last row or column. With a camera re-pointed by hand the frames
+        # of one exposure lie up to a quarter of the frame apart (1549 px on a
+        # test set), and those fillings were averaged in as data: streaks, and
+        # blocks of the wrong brightness and colour. Here a frame's weight
+        # runs from 0 at its own edge to 1 over _COV_RAMP of the long side, 0
+        # outside it; the reference frame covers everything, so every pixel
+        # of the stack is real data. Only for an exposure whose frames lie
+        # more than _COV_FRAC of the long side apart (_cov_on); every other
+        # stack is made exactly as before.
+        _cov_ramp = None
+        if not _keep_reg and len(use) >= 2 and not _sub:
+            for q_ in use:
+                if q_ != best and q_ not in _drop and q_ not in _shifts:
+                    _shifts[q_] = _shift_of(q_)
+            _mxs = max([float(np.hypot(_shifts[q_][0], _shifts[q_][1])) for q_ in use
+                        if q_ != best and q_ not in _drop] or [0.0])
+            _cov_on = _mxs > _COV_FRAC * max(acc_h.shape)
+        if _cov_on:
+            _cov_tiers.add(s)
+            _hh, _ww = acc_h.shape
+            _rw = max(4.0, _COV_RAMP * max(_hh, _ww))
+            _yy = np.arange(_hh, dtype=np.float32)[:, None]; _xx = np.arange(_ww, dtype=np.float32)[None, :]
+            _cov_ramp = np.clip((np.minimum(np.minimum(_yy, _hh - 1 - _yy), np.minimum(_xx, _ww - 1 - _xx)) + 1.0) / _rw,
+                                0.0, 1.0).astype(np.float32)
+            del _yy, _xx
+            if _wsum_h is None:
+                _wsum_h = np.ones(acc_h.shape, np.float32)
+                if best in _drop:
+                    _wsum_h *= 0
+                _wsum_b = _up2(_wsum_h, acc_b.shape)
+            quality[s]["coverage"] = True
         for p in use:
             if p == best or p in _drop:
                 continue
@@ -7119,8 +7693,14 @@ def _run_once(folder, progress: Progress, crop_pc=1600, denoise="off",
                 else:
                     _hsB += _sb
                     _hsn[1] += 1
-            if _pfm is not None:
-                _wq = _pfm_w(p)
+            if _pfm is not None or _cov_ramp is not None:
+                _wq = _pfm_w(p) if _pfm is not None else None
+                if _cov_ramp is not None:
+                    # this frame's own footprint, moved (and turned) as the frame was
+                    _cq = (_rotm.rotate(_cov_ramp, _th, _rcy, _rcx, dy, dx, order=1, mode="constant", cval=0.0)
+                           if _th else ndimage.shift(_cov_ramp, (dy, dx), order=1, mode="constant", cval=0.0))
+                    _wq = _cq if _wq is None else _wq * _cq
+                    del _cq
                 _wqb = _up2(_wq, _sb.shape)
                 acc_h += _sh * _wq
                 acc_b += _sb * _wqb
@@ -7150,6 +7730,8 @@ def _run_once(folder, progress: Progress, crop_pc=1600, denoise="off",
             else:
                 sat_u |= ndimage.shift(sats[p].astype(np.float32), (dy, dx), order=0,
                                        mode="constant", cval=0.0) > 0.5
+        if _cov_on:
+            _edge[s] = [0.0, 0.0, 0.0, 0.0]     # every pixel of this stack is some frame's own data
         if _intra_res:
             quality[s]["intra_subpixel_px"] = _intra_res
             progress.log(f"{_exp_name(s)}: frames placed to the sub-pixel, "
@@ -7161,6 +7743,15 @@ def _run_once(folder, progress: Progress, crop_pc=1600, denoise="off",
                                                            round(float(centers[q][1]), 1),
                                                            (round(float(_radii[q]), 1) if q in _radii else None)]
                                      for q in files if q in centers}
+        if _far:
+            quality[s]["intra_far"] = {n: [round(v, 1), round(e, 1)] for n, v, e, _ in _far}
+            progress.log(f"[warn] {_exp_name(s)}: " + "; ".join(
+                f"{n} came out {v:.0f} px from its reference frame, more than the {lim_:.0f} px frames "
+                f"move in the exposures placed by their Moons: "
+                + (f"placed by its disc ({e:.0f} px)" if e <= lim_ else "kept, its disc is no help")
+                for n, v, e, lim_ in _far), None)
+        if _pfm is not None and _intra:
+            _moved_moon.append(max(_intra))
         if _guarded:
             quality[s]["intra_guarded"] = {n: round(v, 1) for n, v in _guarded}
             progress.log(f"[warn] {_exp_name(s)}: {len(_guarded)} frame(s) did not lock on the corona "
@@ -7227,10 +7818,11 @@ def _run_once(folder, progress: Progress, crop_pc=1600, denoise="off",
             # rate 2.5x too high. On the reference bracket that read 0.67%
             # where the cut is calibrated to reject 0.27%, which is the number
             # that made this look wrong when it was right.
-            if _pfm is not None:
+            if _wsum_h is not None:
                 # the rejection compares frames that show the same thing; in
                 # the zone the Moon crossed they do not, so there the weighted
-                # mean stands (it is a small ring, a few % of the frame)
+                # mean stands (it is a small ring, a few % of the frame); the
+                # same where a frame has no data (_cov_on)
                 _aff = _wsum_h < (_n_added - 0.01)
                 stacks_half[s] = np.where(_aff, acc_h / np.maximum(_wsum_h, _PFM_EPS),
                                           stacks_half[s]).astype(np.float32)
@@ -7243,7 +7835,7 @@ def _run_once(folder, progress: Progress, crop_pc=1600, denoise="off",
             if _n0:
                 progress.log(f"{_exp_name(s)}: clipped mean removed "
                              f"{100.0 * _n0 / max(_tot, 1):.5f}% of frame-pixels ({_n0} of {_tot})", None)
-        elif _pfm is not None:
+        elif _wsum_h is not None:
             stacks_half[s] = (acc_h / np.maximum(_wsum_h, _PFM_EPS)).astype(np.float32)
             stacks_bayer[s] = (acc_b / np.maximum(_wsum_b, _PFM_EPS)).astype(np.float32)
         else:
@@ -7251,7 +7843,8 @@ def _run_once(folder, progress: Progress, crop_pc=1600, denoise="off",
             stacks_bayer[s] = acc_b / max(_n_added, 1)
         if _pfm is not None:
             quality[s]["perframe_moon"] = _pfm_tiers.get(s)
-            _wsum_h = _wsum_b = None
+        _wsum_h = _wsum_b = None
+        _cov_ramp = None
         if _clip_stack:
             _clip_h = _clip_b = None
         sat_half[s] = sat_u
@@ -8214,6 +8807,117 @@ def _run_once(folder, progress: Progress, crop_pc=1600, denoise="off",
                          f"corona correlation only", None)
         stats["prom_align"] = prom_info
 
+        # LINKS CHECKED AGAINST THE MOON (2026-12-05). Every exposure is
+        # stacked on its own reference frame, and in the common frame every
+        # exposure's Moon has to lie where the Moon's own motion against the
+        # corona puts it. So a link a[j] - a[i] must equal Moon_i - Moon_j (each
+        # tier's limb fit, _tcm) plus the Moon's travel between the two tiers'
+        # Moon moments. On a tripod test set (untracked, 4 brackets in
+        # 2 min 47 s) the reference frames of 1/2 s f/5.6 (bracket 1) and of
+        # 1/2 s f/4 at ISO 200 and 400 (bracket 2) lay 17 px (half-res) apart by
+        # their Moons; the network contradicted itself by exactly 17 px on those
+        # pairs and stopped the run; two links of +1168 and -1237 px had tied in
+        # the 3 s tier. A link that disagrees with its Moons by more than
+        # MOON_LINK_TOL + half the Moon's travel takes the Moons' value; a link
+        # to a tier with no Moon fit (long, clipped tiers) is dropped when it is
+        # longer than the tiers can lie apart (the Moons' spread + half a Moon
+        # radius). Tiers whose links agree with their Moons -- every tracked set,
+        # where the two agree to about a pixel -- are not touched.
+        def _ref_t(k_):
+            """the camera time (s) of exposure k_'s reference frame, or None"""
+            try:
+                _b = (quality.get(secs[k_]) or {}).get("best")
+                _p = next((p_ for p_ in tiers[secs[k_]] if os.path.basename(p_) == _b), None)
+                return _epoch(meta[_p]["ts"]) if _p is not None else None
+            except Exception:
+                return None
+        _mchk_log, _mchk_rep, _mchk_drop = [], [], []
+        try:
+            _vh = np.asarray(_pfm_v, float) if _pfm_v is not None else None
+            _vabs = float(np.hypot(*_vh)) if _vh is not None else float(_vexp)
+            # each exposure's Moon: the limb fit on its stack, else (
+            # 2026-12-05) its reference frame's own disc -- on the tripod set
+            # the 0.98 s and 1.96 s stacks gave no limb fit while their
+            # reference frames' discs (R 40.4, 37.7) were sound. Within 10 % of
+            # the radius: a long exposure's clipped glare makes the Moon look a
+            # few per cent smaller, a disc found on the glare itself is 3-6x.
+            _Rm = float(np.median([_tcm[x][2] for x in _tcm])) if _tcm else float(_Rseed)
+            _mpos, _msrc = {}, {}
+            for x in secs:
+                if x in _tcm and abs(_tcm[x][2] - _Rm) <= 0.10 * _Rm:
+                    _mpos[x], _msrc[x] = _tcm[x], "stack"
+                    continue
+                _fd = ((quality.get(x) or {}).get("frame_discs") or {}).get((quality.get(x) or {}).get("best"))
+                if _fd and _fd[2] and abs(float(_fd[2]) - _Rm) <= 0.10 * _Rm:
+                    _mpos[x], _msrc[x] = (float(_fd[0]), float(_fd[1]), float(_fd[2])), "frame"
+            _mok = [x for x in secs if x in _mpos]
+            _mspread = (max(float(np.hypot(_mpos[x][0] - _mpos[y][0], _mpos[x][1] - _mpos[y][1]))
+                            for x in _mok for y in _mok) if len(_mok) >= 2 else None)
+            progress.log("Moons for checking the links: "
+                         + (", ".join(f"{_exp_name(x)} {_msrc[x]}" for x in _mok) if _mok else "none")
+                         + ((" (stack = limb fit on the exposure, frame = its reference frame's disc); none for "
+                             + ", ".join(_exp_name(x) for x in secs if x not in _mpos))
+                            if len(_mok) < len(secs) else ""), None)
+            _mbound = (_mspread + 0.5 * _Rm + MOON_LINK_TOL) if _mspread is not None else None
+        except Exception as _e:
+            _mok, _mbound, _vh, _vabs = [], None, None, float(_vexp)
+            progress.log(f"[odd] links not checked against the Moon ({_e})", None)
+
+        def _moon_pred(i, j):
+            a_, b_ = secs[i], secs[j]
+            if a_ not in _mok or b_ not in _mok:
+                return None, None
+            p_ = np.array([_mpos[a_][0] - _mpos[b_][0], _mpos[a_][1] - _mpos[b_][1]], float)
+            dt_ = ((_tt[b_] - _tt[a_]) if (_tt.get(a_) is not None and _tt.get(b_) is not None)
+                   else None)
+            if _vh is not None and dt_ is not None:
+                p_ = p_ + _vh * dt_
+                tol_ = MOON_LINK_TOL + 0.5 * _vabs * abs(dt_)
+            else:
+                tol_ = MOON_LINK_TOL + 1.5 * _vabs * (abs(dt_) if dt_ is not None else 60.0)
+            # a reference frame's Moon is of that frame's moment, not the
+            # exposure's: up to a few px of the Moon's travel more
+            tol_ += 2.0 * sum(1 for x_ in (a_, b_) if _msrc.get(x_) == "frame")
+            return p_, tol_
+
+        def _check_links(L_, kind):
+            out_ = []
+            for i, j, sh, w in L_:
+                sh = np.asarray(sh, float)
+                if not np.isfinite(sh).all():
+                    out_.append((i, j, sh, w))
+                    continue
+                p_, tol_ = _moon_pred(i, j)
+                if p_ is not None:
+                    d_ = float(np.hypot(*(sh - p_)))
+                    _mchk_log.append((i, j, kind, sh, p_, d_, tol_))
+                    if d_ > tol_:
+                        _mchk_rep.append((i, j, kind, sh, p_, d_))
+                        out_.append((i, j, p_, w))
+                        continue
+                elif _mbound is not None and float(np.hypot(*sh)) > _mbound:
+                    _mchk_log.append((i, j, kind, sh, None, None, _mbound))
+                    _mchk_drop.append((i, j, kind, sh))
+                    continue
+                else:
+                    _mchk_log.append((i, j, kind, sh, None, None, None))
+                out_.append((i, j, sh, w))
+            return out_
+        if _mok and len(_mok) >= 2:
+            pairs = _check_links(pairs, "corona")
+            prom_links = _check_links(prom_links, "prominence")
+            for i, j, kind, sh, p_, d_ in _mchk_rep:
+                progress.log(f"link {_exp_name(secs[i])}<->{_exp_name(secs[j])} ({kind}): measured "
+                             f"({sh[0]:+.1f}, {sh[1]:+.1f}) px, the Moons give ({p_[0]:+.1f}, {p_[1]:+.1f}): "
+                             f"{d_:.1f} px off, the Moons' value used", None)
+            for i, j, kind, sh in _mchk_drop:
+                progress.log(f"link {_exp_name(secs[i])}<->{_exp_name(secs[j])} ({kind}): "
+                             f"({sh[0]:+.1f}, {sh[1]:+.1f}) px, longer than the exposures can lie apart "
+                             f"({_mbound:.0f} px by their Moons): left out", None)
+            stats["align_moon_check"] = {"replaced": len(_mchk_rep), "dropped": len(_mchk_drop),
+                                         "tiers_with_moon": len(_mok), "bound_px": (round(_mbound, 1)
+                                                                                   if _mbound else None)}
+
         # Every link is checked before it can enter the solve. One non-finite shift
         # or weight makes the whole least-squares problem unsolvable, and the error
         # LAPACK raises names neither the tier nor the reason.
@@ -8276,6 +8980,21 @@ def _run_once(folder, progress: Progress, crop_pc=1600, denoise="off",
                             _xl = None
                         if _xl is not None and np.isfinite(_xl[0]).all():
                             _got = (lo, hi, np.asarray(_xl[0], float), 1.0 / (float(_xl[1]) + 0.25))
+                            # checked against the Moons like every other link
+                            # (a +1168 px bridge tied in a 3 s tier on a tripod set)
+                            _ck = _check_links([_got], "bridge") if (_mok and len(_mok) >= 2) else [_got]
+                            if not _ck:
+                                progress.log(f"link {_exp_name(secs[lo])}<->{_exp_name(secs[hi])} (bridge): "
+                                             f"({_got[2][0]:+.1f}, {_got[2][1]:+.1f}) px, longer than the "
+                                             f"exposures can lie apart: left out", None)
+                                _got = None
+                                continue
+                            if not np.allclose(_ck[0][2], _got[2]):
+                                progress.log(f"link {_exp_name(secs[lo])}<->{_exp_name(secs[hi])} (bridge): "
+                                             f"measured ({_got[2][0]:+.1f}, {_got[2][1]:+.1f}) px, the Moons "
+                                             f"give ({_ck[0][2][0]:+.1f}, {_ck[0][2][1]:+.1f}): the Moons' "
+                                             f"value used", None)
+                            _got = _ck[0]
                             break
                     _names = ", ".join(_exp_name(secs[k_]) for k_ in _g)
                     if _got is not None:
@@ -8295,9 +9014,16 @@ def _run_once(folder, progress: Progress, crop_pc=1600, denoise="off",
                                                       abs(q[0] - q[1])))
                         else:
                             i, j = min(((a_, b_) for a_ in _g for b_ in _mn), key=lambda q: abs(q[0] - q[1]))
-                        _bridges.append((min(i, j), max(i, j), np.zeros(2), 1.0))
-                        progress.log(f"[warn] {_names}: no usable alignment link, shift taken from "
-                                     f"{_exp_name(secs[j])} (the group had no link to the other exposures)", None)
+                        _pm, _ = _moon_pred(min(i, j), max(i, j))
+                        if _pm is not None:
+                            _bridges.append((min(i, j), max(i, j), _pm, 1.0))
+                            progress.log(f"[warn] {_names}: no usable alignment link, placed by the Moons "
+                                         f"against {_exp_name(secs[j])} (the group had no link to the other "
+                                         f"exposures)", None)
+                        else:
+                            _bridges.append((min(i, j), max(i, j), np.zeros(2), 1.0))
+                            progress.log(f"[warn] {_names}: no usable alignment link, shift taken from "
+                                         f"{_exp_name(secs[j])} (the group had no link to the other exposures)", None)
                         stats.setdefault("align_floating", []).append(_names)
                         _made = True
                 if not _made:
@@ -8305,6 +9031,39 @@ def _run_once(folder, progress: Progress, crop_pc=1600, denoise="off",
         except Exception as _e:
             _bridges = []
             progress.log(f"[warn] check for unlinked exposure groups failed ({_e})", None)
+        # AN EXPOSURE WITH NO LINK AT ALL, PLACED BY ITS MOON (2026-12-05).
+        # The group search above only sees exposures that hold at least one
+        # link; one with none took a neighbour's shift below. On a tripod test
+        # set re-pointed by hand between brackets, the 3.92 s and 7.84 s
+        # exposures (reference frames from the second bracket) took the 0.5 s
+        # shift (first bracket): their Moons lay about 680 px (half-res) away
+        # and the run stopped on Moon edges 1386 px apart. With its own Moon
+        # and a linked exposure's Moon, it is placed by the two Moons.
+        try:
+            if _mok and len(_mok) >= 2:
+                _lk0 = _valid(pairs + _bridges + prom_links)
+                _tch = {i for i, _, _, _ in _lk0} | {j for _, j, _, _ in _lk0}
+                for i in range(n):
+                    if i in _tch or secs[i] not in _mok:
+                        continue
+                    _cand = [t for t in _tch if secs[t] in _mok]
+                    if not _cand:
+                        break
+                    k = min(_cand, key=lambda t: (abs(_ref_t(t) - _ref_t(i))
+                                                  if _ref_t(t) is not None and _ref_t(i) is not None else 0.0,
+                                                  abs(t - i)))
+                    _pm, _ = _moon_pred(min(i, k), max(i, k))
+                    if _pm is None:
+                        continue
+                    _bridges.append((min(i, k), max(i, k), _pm, 1.0))
+                    _tch.add(i)
+                    progress.log(f"[warn] {_exp_name(secs[i])}: no alignment link, placed by the Moons "
+                                 f"against {_exp_name(secs[k])}", None)
+                    stats.setdefault("align_floating", []).append(_exp_name(secs[i]))
+        except NameError:
+            pass
+        except Exception as _e:
+            progress.log(f"[odd] exposures without links not placed by the Moons ({_e})", None)
         pairs = pairs + _bridges
         _links = [(i, j, sh, w) for i, j, sh, w in pairs + prom_links
                   if np.isfinite(w) and np.isfinite(sh).all()]
@@ -8343,7 +9102,12 @@ def _run_once(folder, progress: Progress, crop_pc=1600, denoise="off",
                 if i not in _linked:
                     # nearest in TIME when the stamps are real (a neighbour in exposure
                     # can be another bracket, shot a minute later with the framing moved)
-                    if _tt_real and all(tier_time.get(secs[t]) is not None for t in _linked + [i]):
+                    # (2026-12-05) nearest by the reference frames' times
+                    # first: each exposure is stacked on its reference frame, and
+                    # a camera re-pointed between brackets moves with them
+                    if _ref_t(i) is not None and all(_ref_t(t) is not None for t in _linked):
+                        k = min(_linked, key=lambda t: (abs(_ref_t(t) - _ref_t(i)), abs(t - i)))
+                    elif _tt_real and all(tier_time.get(secs[t]) is not None for t in _linked + [i]):
                         k = min(_linked, key=lambda t: (abs(tier_time[secs[t]] - tier_time[secs[i]]),
                                                         abs(t - i)))
                     else:
@@ -8382,6 +9146,32 @@ def _run_once(folder, progress: Progress, crop_pc=1600, denoise="off",
         res = 0.0
     progress.log(f"alignment network residual max {res:.2f}px (half-res)", 0.5)
     stats["align_residual"] = res
+    # EVERY LINK IN THE LOG (2026-12-05): measured, what the two Moons
+    # give, and what the solve left of it -- so a stop on contradicting links
+    # can be read off the log (a tripod set stopped with "inconsistent by 17
+    # px" and no link value anywhere).
+    try:
+        if len(A) > 1:
+            _rows = []
+            for _b in range(len(A) - 1):
+                _ix = [k for k in range(n) if abs(A[_b][k]) > 0.5]
+                if len(_ix) != 2:
+                    continue
+                i_, j_ = (_ix[0], _ix[1]) if A[_b][_ix[1]] > 0 else (_ix[1], _ix[0])
+                try:
+                    _pm, _ = _moon_pred(i_, j_)
+                except NameError:
+                    _pm = None
+                _rows.append(f"  {_exp_name(secs[i_])}<->{_exp_name(secs[j_])}: ({by[_b]:+.1f}, {bx[_b]:+.1f})"
+                             + (f", Moons ({_pm[0]:+.1f}, {_pm[1]:+.1f})" if _pm is not None else ", Moons -")
+                             + f", left {max(_ry[_b], _rx[_b]):.1f}")
+            if _rows:
+                progress.log(f"links between the exposures (half-res px: measured, from the Moons, "
+                             f"left after the solve), {len(_rows)}:", None)
+                for _r in _rows:
+                    progress.log(_r, None)
+    except Exception as _e:
+        progress.log(f"[odd] link list not written ({_e})", None)
     # THE EXPOSURES LAID ON EACH OTHER ONCE MORE, ON THE CORONA (2026-11-27).
     # Measured on the tier stacks of a 120 mm untracked set whose links had
     # failed (residual 2.66 px above): the 1 s stack lay 5.8 px (full-res)
@@ -8392,7 +9182,12 @@ def _run_once(folder, progress: Progress, crop_pc=1600, denoise="off",
     # corona fits clearly better at least 1.5 px (half-res) away: a set whose
     # exposures already lie on each other is not touched.
     # ECLIPSEFORGE_NO_POLISH=1 switches it off.
-    if not _sub and len(secs) >= 2 and os.environ.get("ECLIPSEFORGE_NO_POLISH", "") in ("", "0"):
+    # NOT FOR FRAMES KEPT AS THEIR WRITER REGISTERED THEM (2026-12-07): a FITS
+    # set registered by another program moved by up to 45 px here (five
+    # exposures, matches 0.52-0.98), its exposures' Moons then 50 px apart:
+    # two Moon edges and rings. "Keep" means no alignment, this one included.
+    if (not _sub and not _keep_reg and len(secs) >= 2
+            and os.environ.get("ECLIPSEFORGE_NO_POLISH", "") in ("", "0")):
         try:
             _mi = secs.index(mid)
             _pol, _poor = {}, []
@@ -8574,6 +9369,9 @@ def _run_once(folder, progress: Progress, crop_pc=1600, denoise="off",
             b = ndimage.shift(b, _d, order=1, mode="nearest")
             _sj = ndimage.shift(_sj.astype(np.float32), _d, order=0, mode="nearest") > 0.5
         m = ~ndimage.binary_dilation(_sj, iterations=6)
+        if _link_shift and _repointed:
+            # re-pointed camera: only where the moved exposure has data of its own
+            m &= _shift_cover(b.shape, _d, 8)
 
         # Compare the two tiers only where BOTH of them actually detected
         # something, judged against each tier's own sky noise.
@@ -9202,6 +10000,7 @@ def _run_once(folder, progress: Progress, crop_pc=1600, denoise="off",
     # this far off, no merge from them is sound. Every set with honest times
     # measured so far stays within x0.80-x1.69, far inside 0.25-4. The other
     # tier modes do not use the times as the ladder and are not stopped.
+    # (By camera settings trusts the settings by choice: not stopped either)
     if bad and str(tier_mode or "exposure").strip().lower() == "exposure":
         _worst = max((s for s in secs if not 0.25 < cal[s] < 4.0), key=lambda s: abs(np.log(cal[s])))
         raise RunStopped(
@@ -9270,7 +10069,7 @@ def _run_once(folder, progress: Progress, crop_pc=1600, denoise="off",
                 return im, st
 
             _tb = {s_: _rot_tbest.get(s_) for s_ in secs}
-            _rows_x = []
+            _rows_x, _links_x = [], []
             if all(v is not None for v in _tb.values()):
                 _cb = (_Cy - _Y0, _Cx - _X0)
                 _box = {}
@@ -9285,6 +10084,7 @@ def _run_once(folder, progress: Progress, crop_pc=1600, denoise="off",
                                            _cb[0], _cb[1], _Rr)
                         if _r is not None:
                             _rows_x.append((_tb[s2] - _tb[s1], _r["theta"], _r["err"]))
+                            _links_x.append((secs.index(s1), secs.index(s2), _r["theta"], _r["err"]))
                 del _box
                 _fitx = _rotm.fit_rate(_rot_rows + _rows_x)
                 _dtx = [_tb[s_] - _tb[mid] for s_ in secs]
@@ -9308,15 +10108,97 @@ def _run_once(folder, progress: Progress, crop_pc=1600, denoise="off",
                 except Exception:
                     pass
                 _alt = stats["rotation"].get("altaz_deg_min")
-                progress.log(f"frame rotation across the tiers: {_whyx}"
-                             + (f" (an alt-az mount would turn {_alt:.2f} deg/min here)"
-                                if _alt is not None else "")
-                             + ("; each tier turned onto the middle one" if _gox else ""), None)
-                if _gox:
+                # re-pointed camera: the exposures' turns from their reference frames'
+                # rolls, when those are known (see below); else as for any other set
+                _bp, _roll_tn, _r0 = {}, np.full(len(secs), np.nan), None
+                if _repointed:
+                    for s_ in secs:
+                        _bn = (quality.get(s_) or {}).get("best")
+                        _bp[s_] = next((p_ for p_ in tiers[s_] if os.path.basename(p_) == _bn), None)
+
+                    def _rref(s_):
+                        b_ = _bp.get(s_)
+                        if b_ is None:
+                            return None
+                        return _roll[b_] if b_ in _roll else _roll_like(b_, _Rr)
+                    _r0 = _rref(mid)
+                    if _r0 is not None:
+                        for i_, s_ in enumerate(secs):
+                            _ri = _rref(s_)
+                            if _ri is not None:
+                                _roll_tn[i_] = _r0 - _ri
+                _by_roll = bool(_roll) and int(np.isfinite(_roll_tn).sum()) >= 2
+                if not _by_roll:
+                    progress.log(f"frame rotation across the tiers: {_whyx}"
+                                 + (f" (an alt-az mount would turn {_alt:.2f} deg/min here)"
+                                    if _alt is not None else "")
+                                 + ("; each tier turned onto the middle one" if _gox else ""), None)
+                if _gox and not _by_roll:
                     _rot_C = (2.0 * _Cy, 2.0 * _Cx)            # full-res, merge frame
                     _tier_rot = {s_: _fitx["rate"] * (_tb[s_] - _tb[mid]) for s_ in secs}
                     stats["rotation"]["tiers_deg"] = {f"{s_:g}": round(math.degrees(v_), 4)
                                                       for s_, v_ in _tier_rot.items()}
+                # A RE-POINTED CAMERA: EACH EXPOSURE ITS OWN TURN (2026-12-05).
+                # Every exposure lies as its reference frame lay, and those
+                # frames come from different pointings, each with its own roll
+                # (see rotation.frame_turns). The turn of an exposure is the
+                # difference between the middle exposure's reference frame's
+                # roll and its own (_roll: measured inside the exposures, frame
+                # against frame at the same exposure, and shared within a
+                # pointing). The turns measured between the exposures above
+                # are only compared with it and never used on their own:
+                # between different exposures they are less sure than their
+                # errors say. On a test set the shortest and a clipped long
+                # exposure read -0.14 and -0.53 deg where two stars gave +0.91
+                # and 0.00; on a 2026 set of short exposures (1/2000-1/320 s,
+                # no roll measurable inside them) they read -3.95 and -3.11 deg
+                # at "errors" under 0.15, where the rate through the same
+                # measurements stood at 0.1 errors. Without known rolls the
+                # set is treated as any other (the rate, above).
+                if _by_roll:
+                    _tn = _roll_tn
+                    _lk = [l_ for l_ in _links_x if l_[3] <= math.radians(_ROT_LINK_ERR_MAX_DEG)]
+                    _sv = _rotm.solve_turns(len(secs), secs.index(mid), _lk) if _lk else None
+                    _dis = None
+                    if _sv is not None:
+                        _both = [abs(_sv[0][i_] - _tn[i_]) for i_ in range(len(secs))
+                                 if np.isfinite(_sv[0][i_]) and np.isfinite(_tn[i_])]
+                        _dis = (float(np.median(_both)), float(max(_both))) if _both else None
+                    _lim = 5.0 * _rotm.FRAME_ERR_FLOOR
+                    _tier_rot = {s_: float(_tn[i_]) for i_, s_ in enumerate(secs)
+                                 if np.isfinite(_tn[i_]) and abs(_tn[i_]) >= _lim
+                                 and abs(_tn[i_]) * 2 * _Rr >= _rotm.ROT_MIN_LIMB_PX}
+                    _rot_C = (2.0 * _Cy, 2.0 * _Cx)
+                    _none = [s_ for i_, s_ in enumerate(secs) if not np.isfinite(_tn[i_])]
+                    _nmeas = len(_roll_meas)
+                    if not _tier_rot:
+                        # NOTHING TO TURN (2026-12-07): say so, and say when the rolls were
+                        # not measured at all (every exposure then sits at the first one's
+                        # 0 by definition, and "5 of 5 known" read as measured)
+                        _whyp = ("camera re-pointed, but " + (
+                            "no frame's own turn could be measured: every exposure taken at the first "
+                            "one's roll, left alone" if not _nmeas else
+                            f"every exposure within {math.degrees(_lim):.2f} deg of the middle one's roll: "
+                            "left alone")
+                            + (f"; the turns read between pairs of exposures (not used, unreliable between "
+                               f"different exposures) reach {math.degrees(_dis[1]):.2f} deg" if _dis else ""))
+                    else:
+                        _whyp = (f"camera re-pointed: each exposure turned by its reference frame's roll "
+                                 f"({int(np.isfinite(_tn).sum())} of {len(secs)} known); "
+                                 f"largest {math.degrees(max([abs(v_) for v_ in _tier_rot.values()] or [0.0])):.2f} deg"
+                                 + (f"; the turns measured between the exposures agree to {math.degrees(_dis[0]):.2f} deg "
+                                    f"(median), {math.degrees(_dis[1]):.2f} at worst" if _dis else ""))
+                    stats["rotation"].update(applied=bool(_tier_rot), per_exposure=True, why=_whyp,
+                                             rate_deg_min=None, err_deg_min=None,
+                                             tiers_deg={f"{s_:g}": round(math.degrees(v_), 4)
+                                                        for s_, v_ in _tier_rot.items()})
+                    _tn_any = any(np.isfinite(v_) and abs(v_) >= 1e-4 for v_ in _tn)
+                    progress.log("frame rotation across the tiers: " + _whyp
+                                 + ((": " + ", ".join(f"{_exp_name(s_)} {math.degrees(_tn[i_]):+.2f}"
+                                                      for i_, s_ in enumerate(secs) if np.isfinite(_tn[i_])) + " deg")
+                                    if _tn_any else "")
+                                 + ("; not known (not turned) for " + ", ".join(_exp_name(s_) for s_ in _none)
+                                    if _none else ""), None)
             else:
                 stats["rotation"] = {"applied": False, "why": "no clock time on every tier"}
         except Exception as _e:
@@ -9707,6 +10589,28 @@ def _run_once(folder, progress: Progress, crop_pc=1600, denoise="off",
     _t, _b = int(np.ceil(_t)), int(np.ceil(_b))
     _l, _r = int(np.ceil(_l)), int(np.ceil(_r))
     _H, _W = H2, W2
+    # FRAMES FAR APART (2026-12-05): a camera re-pointed by hand, or a
+    # long lens on a fixed tripod. No useful rectangle is common to all the
+    # exposures (1804 x 3676 px to trim of a 4016 x 6016 frame on a test set,
+    # which the rule below refused, leaving every exposure's filled-out edges
+    # in the merge at full weight: blocks, streaks and colour). Then each
+    # exposure counts in the merge only where it has data of its own (its
+    # frame less its invalid border, _cov_of below), and the picture is cut
+    # to the rectangle that holds all of them instead of the one they share.
+    _mosaic = (bool(_cov_tiers) or (_t + _b) > 0.6 * _H or (_l + _r) > 0.6 * _W) and not _sub
+    if _mosaic:
+        _ut, _ub, _ul, _ur = float(_H), float(_H), float(_W), float(_W)
+        for _s in secs:
+            _e = _edge.get(_s, [0.0, 0.0, 0.0, 0.0])
+            _cy2, _cx2 = 2 * abs_shift[_s][0], 2 * abs_shift[_s][1]
+            _ut = min(_ut, max(0.0, _e[0] + _cy2)); _ub = min(_ub, max(0.0, _e[1] - _cy2))
+            _ul = min(_ul, max(0.0, _e[2] + _cx2)); _ur = min(_ur, max(0.0, _e[3] - _cx2))
+        progress.log(f"frames far apart: the exposures share only {max(_W - _l - _r, 0)}x{max(_H - _t - _b, 0)} px, "
+                     f"so each one counts where it has data of its own; kept "
+                     f"{_W - int(np.ceil(_ul)) - int(np.ceil(_ur))}x{_H - int(np.ceil(_ut)) - int(np.ceil(_ub))} px", None)
+        stats["mosaic"] = {"common_px": [int(max(_W - _l - _r, 0)), int(max(_H - _t - _b, 0))],
+                           "exposures_by_coverage": sorted(f"{x:g}" for x in _cov_tiers)}
+        _t, _b, _l, _r = (int(np.ceil(_ut)), int(np.ceil(_ub)), int(np.ceil(_ul)), int(np.ceil(_ur)))
     if (_t + _b) > 0.6 * _H or (_l + _r) > 0.6 * _W:
         progress.log(f"[warn] alignment trim {_t + _b}x{_l + _r} px exceeds half "
                      f"the frame, not trimmed", None)
@@ -10154,6 +11058,18 @@ def _run_once(folder, progress: Progress, crop_pc=1600, denoise="off",
         # headers clearly disagree with the data, the stated one otherwise
         _wexp = s * float(cal.get(s, 1.0)) if _weight_exposure_mode(cal, progress) == "measured" else s
         w = np.float32(_wexp ** _walpha) * _wf
+        if _mosaic:
+            # this exposure's own data: its frame less its invalid border, with
+            # a ramp inward, placed as the exposure is
+            _e = _edge.get(s, [0.0, 0.0, 0.0, 0.0])
+            _rw = np.float32(max(8.0, _COV_RAMP * max(H2, W2)))
+            # (+1: the outermost own pixel still counts a little, so the frame's
+            # last row and column are not left without any exposure)
+            _cv = np.clip((np.minimum(np.minimum(_yv[:, None] - np.float32(_e[0]), np.float32(H2 - 1 - _e[1]) - _yv[:, None]),
+                                      np.minimum(_xv[None, :] - np.float32(_e[2]), np.float32(W2 - 1 - _e[3]) - _xv[None, :]))
+                           + np.float32(1.0)) / _rw, 0.0, 1.0).astype(np.float32)
+            w *= _place(_cv, ady, adx, order=1, mode="constant", cval=0.0, unsq=_uq(s))
+            del _cv
         mw = moon_weight(s)
         if mw is not None:
             w *= mw
@@ -10746,16 +11662,16 @@ def _run_once(folder, progress: Progress, crop_pc=1600, denoise="off",
         stats["align_quality"] = aq
         if aq:
             progress.log(
-                "alignment quality: limb variance %.3f, rim %s, "
+                "alignment quality: limb variance %s, rim %s, "
                 "merged limb 20-80%% %.1f px"
-                % (aq.get("cov_limb", float("nan")),
+                % (("%.3f" % aq["cov_limb"]) if "cov_limb" in aq else "not measurable",
                    # "rim nan px" is what a GOOD result printed: with the tiers
                    # agreeing (cov 0.036 on one test set) there is no
                    # disagreement rim to measure a width from, and the nan was
                    # the honest answer wearing an alarming face. Say it.
                    ("%.0f px" % aq["rim_width_px"]
                     if np.isfinite(aq.get("rim_width_px", float("nan")))
-                    else "none detectable"),
+                    else "not measurable" if aq.get("rim_unmeasurable") else "none detectable"),
                    aq.get("limb_width_med", float("nan"))), None)
             # TIERS THAT DISAGREE IN VALUE AT THE LIMB ARE A SECOND, SEPARATE
             # CAUSE OF RINGING -- and this number is the one that finds it.

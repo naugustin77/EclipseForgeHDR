@@ -418,6 +418,13 @@ def frames_api():
         except Exception:
             prop = {}
         f_abs = os.path.abspath(f)
+        # ISO and f-number for the cards (2026-12-06): from the survey's
+        # cache for the image folder, else read from the file (kept in memory)
+        try:
+            from . import survey as _sv2
+            _svmeta = _sv2._load_cache(wd).get("meta") or {}
+        except Exception:
+            _svmeta = {}
         groups = []
         for role, title, forceable, d, ps in _fs.groups(f, request.args.get("flat") or None,
                                                         request.args.get("bias") or None,
@@ -467,7 +474,8 @@ def frames_api():
                 home = (role in ("lights", "short", "contact")
                         and os.path.dirname(os.path.abspath(p)) == f_abs)
                 pr = prop.get(n) if (role == "lights" and home and k not in sel["off"]) else None
-                frs.append({"key": k, "name": n, "sec": sec, "ts": ts,
+                _iso, _fn = _frame_settings(p, _svmeta if os.path.dirname(os.path.abspath(p)) == f_abs else {})
+                frs.append({"key": k, "name": n, "sec": sec, "ts": ts, "iso": _iso, "fnum": _fn,
                             "home": home, "moved": bool(home and role != "lights"),
                             "prop": pr, "why": (sel.get("why") or {}).get(k),
                             "state": ("off" if k in sel["off"] else
@@ -485,6 +493,30 @@ def frames_api():
         return jsonify({"ok": False, "error": f"frames: {e}"})
 
 
+_FRAME_SET = {}     # path -> (size:mtime, ISO, f-number)
+
+
+def _frame_settings(p, sv_meta):
+    """(ISO, f-number) of a frame for its card, either None. Never raises."""
+    try:
+        st = os.stat(p)
+        sig = f"{st.st_size}:{int(st.st_mtime)}"
+        c = sv_meta.get(os.path.basename(p))
+        if c and c.get("sig") == sig and (c.get("iso") is not None or c.get("fnum") is not None):
+            iso, fn = c.get("iso"), c.get("fnum")
+        else:
+            h = _FRAME_SET.get(p)
+            if not h or h[0] != sig:
+                from . import survey as _sv
+                m = _sv.frame_meta(p)
+                h = (sig, m.get("iso"), m.get("fnum"))
+                _FRAME_SET[p] = h
+            iso, fn = h[1], h[2]
+        return (int(round(float(iso))) if iso else None), (round(float(fn), 1) if fn else None)
+    except Exception:
+        return None, None
+
+
 @app.get("/api/framepreview")
 def frame_preview():
     f = STATE.get("folder")
@@ -492,7 +524,7 @@ def frame_preview():
         return jsonify({"ok": False, "error": "no folder"}), 400
     k = request.args.get("k", "")
     kind = request.args.get("s", "thumb")
-    if kind not in ("thumb", "big", "crop"):
+    if kind not in ("thumb", "mid", "big", "crop"):
         kind = "thumb"
     try:
         from . import frameselect as _fs
@@ -2261,7 +2293,7 @@ def start_run():
         photo_solve = "network"
     tier_mode = (request.json.get("tierMode", "exposure")
                  if request.is_json else "exposure")
-    if tier_mode not in ("exposure", "frame", "measured"):
+    if tier_mode not in ("exposure", "frame", "measured", "settings"):
         tier_mode = "exposure"
     # FRAMES ALREADY REGISTERED (2026-10-13): "auto" decides from the data (a
     # writer's registration borders), "align" always aligns, "keep" never does
@@ -3112,7 +3144,7 @@ def earth_force():
 
 @app.post("/api/copyimage")
 def copy_image():
-    """COPY IMAGE (lab, 2026-11-27): the page's right-click "Copy image" when
+    """COPY IMAGE (2026-11-27): the page's right-click "Copy image" when
     the window's own clipboard refuses a picture. The body is the PNG; it
     goes onto this machine's clipboard (clipboard.py). Only a body sent as
     image/png is taken: another site's page cannot send that here without
@@ -3126,7 +3158,7 @@ def copy_image():
 
 @app.post("/api/saveimage")
 def save_image():
-    """SAVE IMAGE (lab, 2026-11-28): the second line of the page's right-click
+    """SAVE IMAGE (2026-11-28): the second line of the page's right-click
     menu. The body is the PNG; it is written beside the exports (the output
     folder of the open folder, or the home folder when none is open) under a
     name with the time in it, and the page shows where. As for "Copy image",
@@ -3160,7 +3192,7 @@ def save_image():
 
 @app.post("/api/reveal")
 def reveal_file():
-    """SHOW A SAVED FILE in the computer's file browser (lab, 2026-12-01).
+    """SHOW A SAVED FILE in the computer's file browser (2026-12-01).
     Only files the app wrote itself: in the planning folder or beside the
     exports."""
     import subprocess as _sp
@@ -3184,7 +3216,7 @@ def reveal_file():
 
 @app.post("/api/comet")
 def comet_answer():
-    """A COMET CANDIDATE ANSWERED (lab, 2026-11-27): the user says whether a
+    """A COMET CANDIDATE ANSWERED (2026-11-27): the user says whether a
     fuzzy patch the search found is a comet, and its name. Kept beside the
     frames (comets.py); nothing is rebuilt."""
     ly = STATE["layers"]
@@ -3910,6 +3942,42 @@ def save_log():
     return jsonify({"ok": True, "path": path})
 
 
+#: THE MOON'S EDGE IN THE PICTURE CHECK (2026-12-07). The ring guard looks for
+#: rings centred on the Moon; a second Moon edge from an exposure placed off
+#: the others is an offset circle, at another radius in every sector, and
+#: drops out of its median (a FITS set whose exposures were moved by up to
+#: 45 px passed as "no rings" with two Moon edges in the picture). The run
+#: measures it anyway: how far the exposures' Moons scatter about their common
+#: track (moon_track, full-res px, std). 15 stacks of 14 test sets: at most
+#: 4.75 px on a 1269 px Moon and 3.3 px on an 899 px one, under 2.2 px on the
+#: others; the moved FITS set 13 px, a camera re-pointed by hand 15.6 px (its
+#: Moon edge soft). Limit: 6 px, or 0.6 % of the Moon's radius when larger.
+MOON_EDGE_PX = 6.0
+MOON_EDGE_FRAC_R = 0.006
+
+
+def _moon_edge_check():
+    """None, or {"scatter_px", "limit_px"} when the exposures' Moons scatter
+    more than the limit about their track (read from the last run's report)."""
+    try:
+        f = STATE.get("folder")
+        if not f:
+            return None
+        rep = json.load(open(os.path.join(workdir(f), "report.json")))
+        mt = rep.get("moon_track") or {}
+        sy, sx = mt.get("scatter_y_px"), mt.get("scatter_x_px")
+        if sy is None or sx is None:
+            return None
+        sc = float(max(sy, sx))
+        R = float(rep.get("moon_radius_px") or 0.0)
+        lim = max(MOON_EDGE_PX, MOON_EDGE_FRAC_R * R)
+        if sc <= lim:
+            return None
+        return {"scatter_px": round(sc, 1), "limit_px": round(lim, 1)}
+    except Exception:
+        return None
+
+
 @app.post("/api/ringcheck")
 def ring_check():
     """THE RING GUARD (see ringguard.py): rings in the picture as the current
@@ -3947,9 +4015,10 @@ def ring_check():
             # the look makes them when they go (or fall to under half) without its detail
             strong = {(b, z): f for b, z, _, _, _, f in h2}
             source = "look" if all(strong.get((b, z), 0) < 0.5 * f for b, z, _, _, _, f in hits) else "stack"
-        out = {"ok": True, "level": "warn" if hits else "ok",
+        edge = _moon_edge_check()
+        out = {"ok": True, "level": "warn" if (hits or edge) else "ok",
                "rings": [{"band": b, "zone": z, "amp": a, "coh": c, "at": at} for b, z, a, c, at, _ in hits],
-               "source": source, "seconds": round(_t.time() - t0, 1), "measured": res}
+               "source": source, "moon_edge": edge, "seconds": round(_t.time() - t0, 1), "measured": res}
         STATE["ringcheck"] = {"key": key, "lyid": id(ly), "out": out}
         return jsonify(out)
     except Exception as e:
@@ -4646,7 +4715,7 @@ def stats_picture():
     return send_file(io.BytesIO(_SIMG[key][0]), mimetype="image/jpeg", max_age=0)
 
 
-# THE LAYERS' NOISE (lab, 2026-11-23; layernoise.py): the detail layers built
+# THE LAYERS' NOISE (2026-11-23; layernoise.py): the detail layers built
 # on the corona and on the corona plus the measured noise, compared. Needs a
 # run with the noise map; does not touch the run's own layers.
 @app.post("/api/layernoise")

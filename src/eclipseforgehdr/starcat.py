@@ -312,7 +312,15 @@ def _match(dets, geo, timestamp, shape, zfun=None, progress=None, site=None, dee
         have been too. This is what tells a chance alignment from the sky."""
         if not pairs:
             return 99
-        lim = max(mag[c] for c in pairs.values()) - 0.3
+        # THE BULK OF THE MATCHED STARS SETS THE LIMIT, NOT THE FAINTEST ONE
+        # (2026-12-05). One faint star caught near the noise floor asked every
+        # catalogue star down to its magnitude to show: on a tripod
+        # stack the fit with the site matched 39 stars at 1-2 px (the faintest
+        # mag 8.3), fifteen mag-7.5-8.0 stars sat just under the signal limit
+        # (2-3 sigma), and the time-only fit (25 stars, up to 5.6 px) won.
+        # From eight matched stars on, the fifth-faintest of every five sets it.
+        _mv = sorted(float(mag[c]) for c in pairs.values())
+        lim = (_mv[int(np.ceil(0.8 * len(_mv))) - 1] if len(_mv) >= 8 else _mv[-1]) - 0.3
         S = np.conj(sky) if mir else sky
         k = np.flatnonzero(mag <= lim)
         P = a * S[k] + b

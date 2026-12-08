@@ -1,6 +1,6 @@
 # EclipseForgeHDR
 
-**High-Dynamic-Range Solar Eclipse Image Processing** — version 0.34.0
+**High-Dynamic-Range Solar Eclipse Image Processing** — version 0.35.0
 
 ![Total solar eclipse corona processed with EclipseForgeHDR](docs/images/EFHDRshowpiece.jpg)
 
@@ -23,9 +23,9 @@ From the [**Releases page**](https://github.com/naugustin77/EclipseForgeHDR/rele
 
 | | |
 |---|---|
-| **Mac** with Apple silicon (M1 and later) | `EclipseForgeHDR-0.34.0-macOS-arm64.dmg` |
-| **Mac** with an Intel processor | `EclipseForgeHDR-0.34.0-macOS-x86_64.dmg` |
-| **Windows** 10 and 11 | `EclipseForgeHDR-0.34.0-Windows-Setup.exe` |
+| **Mac** with Apple silicon (M1 and later) | `EclipseForgeHDR-0.35.0-macOS-arm64.dmg` |
+| **Mac** with an Intel processor | `EclipseForgeHDR-0.35.0-macOS-x86_64.dmg` |
+| **Windows** 10 and 11 | `EclipseForgeHDR-0.35.0-Windows-Setup.exe` |
 
 - **Mac:** open the .dmg and drag EclipseForgeHDR onto the Applications folder.
   The app is not signed by Apple, so macOS blocks the first start: open
@@ -131,6 +131,38 @@ on the sky.
 | ![Tab 7, Plan: where](docs/images/EclipseForgeHDR_GUI_Tab7_Where.jpg) | ![Tab 7, Plan: camera and exposure](docs/images/EclipseForgeHDR_GUI_Tab7_Camera.jpg) |
 | **Where:** the path of totality for 2 August 2027, coloured by how often the sky was clear in past years | **Camera and exposure:** the bracket for this camera at this place, and how each shutter speed exposes the corona |
 
+## New in 0.35.0
+
+- **Sets shot the hard way.** A camera that changes ISO or aperture along
+  with the shutter is grouped by its camera settings (Tiers: *By camera
+  settings*; the pre-check proposes it). A camera re-pointed by hand during
+  totality is recognised: each frame is turned and placed by its own
+  pointing, and frames that lie far apart count only where they hold data,
+  so the whole frame is kept. Frames shot outside totality (test shots,
+  partial phase) are left out by the run.
+- **Links checked against the Moon.** Every link between two exposures is
+  checked against where their Moons lie, and an exposure linked to nothing
+  is placed by its Moon. Each link is listed in the log.
+- **Apertures compared.** When a set mixes f-numbers, the run measures how
+  much light the lens really passes at each one across the frame (wide open
+  it vignettes more) and warns when that can print rings.
+- **Frames panel.** Each card shows aperture and ISO beside the exposure
+  time, an unusual value in amber. Larger cards on request; **Show** filters
+  by exposure time, aperture, ISO or frames that stand out; tick several
+  frames and give them a role or switch them off at once.
+- **Pre-check.** Contact frames are recognised by their camera setting (for
+  example the f/11 frames at the start and end of a set). From the previews a
+  frame is proposed as a contact frame only when a shorter exposure confirms
+  it: in doubt, nothing is proposed. A FITS set's exposure times are checked
+  against the frames' brightness in the app itself.
+- **Picture check** also says when the exposures' Moons do not lie on each
+  other (a doubled or soft Moon edge).
+- **Sounds:** a chime when a stack or export is finished, a low tone when a
+  job fails (checkbox *Sound* beside Start).
+- **Fixed:** frames another program had already registered were moved again
+  on the corona (two Moon edges); the sky gradient could run away on a frame
+  with the Sun far from the centre.
+
 ## New in 0.34.0
 
 - **Statistics (tab 6, new):** your eclipse to explore, made from your own
@@ -173,24 +205,6 @@ on the sky.
   merged.
 - **Re-stack once:** caches from 0.33.0 are not reused. Saved settings and
   export sidecars of older versions load as before.
-
-## New in 0.33.0
-
-- **New looks:** *Cinematic blue* and *Cinematic sunset* (light around the
-  Moon, a cool or a warm sky), and *Limited dataset* for sets with too little
-  light, chosen by itself when the run finds one.
-- **Moon glow:** the corona's light on the dark Moon, strongest at the rim.
-  **Corona glow:** a soft glow from the corona's own light. Both in the quick
-  controls.
-- **Prominences keep their glow in warm looks:** the bright corona around
-  them can be dimmed a little.
-- **Diamond ring:** only the ring and its glare are laid on, with an
-  unclipped core and controls for size, exposure, glare, colour and
-  highlights.
-- **FITS with PEDESTAL** stack like the raws (press Clear cache once on such
-  sets); Windows site times are no longer guessed.
-
-Older releases: [CHANGELOG.md](CHANGELOG.md).
 
 ---
 
