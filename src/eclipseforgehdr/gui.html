@@ -3625,6 +3625,7 @@ async function loadLayers(){
     } else L.rmask[i] = GEO.Rmask ?? (GEO.R + LM);
     L.wf[i] = _ss((r - 1.02*GEO.R)/(0.55*GEO.R));
   }
+  STARG.g = null; RT.said = false; RT.full = null; RT.draft = null; RSPEED.A = 0; RSPEED.B = 0; RSPEED.d = {};
   ready = true; $("export").disabled = false; $("cropbtn").disabled = false;
   try { histReset(); } catch (e) {}
   if (TAB === 4){ try { xRefreshThumbs(); } catch (e) {} }
@@ -4301,8 +4302,12 @@ function _poolSource(){
     + "const _ERF_LUT=new Float32Array(" + JSON.stringify(Array.from(_ERF_LUT)) + ");\n"
     + "const STRUCT_R=" + JSON.stringify(STRUCT_R) + ", STRUCT_K=" + STRUCT_K + ", STRUCT_LIMB=" + JSON.stringify(STRUCT_LIMB) + ";\n"
     + "const _ss = " + _ss.toString() + ";\n"
+    // EVERY FUNCTION THE STAGES CALL must be in this list. discSoftScale (the
+    // Moon's soft edge, 2026-11-28) was missing: every worker failed on its
+    // first strip, the pool switched itself off, and from then on every slider
+    // move was rendered on the page alone (found 2026-12-08, measured below).
     + [makeDetail, _stageA, _stageB, _passApply, _parWork, _boxesForGauss, _boxBlurH, _boxBlurV, _gauss, _erf,
-       _boxBlurHR, _boxBlurVC, _lsw, _fsSPMD].map(f => f.toString()).join("\n")
+       _boxBlurHR, _boxBlurVC, _lsw, _fsSPMD, discSoftScale].map(f => f.toString()).join("\n")
     + "\npostMessage({t: 'up'});"
     + "\nonmessage = e => { const m = e.data;"
     + " if (m.t === 'L'){ L = m.L; GEO = m.GEO; nafeMed = m.nafeMed; return; }"
@@ -4319,24 +4324,29 @@ function _poolInit(){
     if (typeof SharedArrayBuffer === "undefined" || !self.crossOriginIsolated){
       POOL.why = "off (this browser gives the page no shared memory)"; return false; }
     let hc = Math.max(1, Math.min(16, navigator.hardwareConcurrency || 1));
+    // the Mac app's web view says 8 at most; the server counts the machine's fast cores
+    if (GEO && GEO.cores > hc) hc = Math.min(16, GEO.cores|0);
     { const ov = location.search.match(/[?&]threads=(\d+)/); if (ov) hc = Math.max(1, Math.min(32, +ov[1])); }   // for tests
     if (hc < 2){ POOL.why = "off (one core)"; return false; }
     const url = URL.createObjectURL(new Blob([_poolSource()], {type: "text/javascript"}));
     for (let k = 0; k < hc - 1; k++){
       const w = new Worker(url);
       w.onerror = e => { _poolOff("worker error: " + (e && e.message)); };
-      w.onmessage = e => { if (e.data && e.data.t === "up"){ POOL.up++; return; } _fsDone(e.data); };
+      w.onmessage = e => { if (e.data && e.data.t === "up"){ POOL.up++; return; } if (e.data && e.data.t === "err"){ POOL.err = POOL.err || e.data.e; return; } _fsDone(e.data); };
       POOL.workers.push(w);
     }
     POOL.n = POOL.workers.length; POOL.ok = true; POOL.why = hc + " threads";
   } catch (e){ POOL.ok = false; POOL.why = "off (" + e + ")"; }
   console.log("preview render:", POOL.why);
+  // in the log too: the app's web view shows no console (2026-12-08)
+  try { appendLog("preview: " + (POOL.ok ? "rendered on " + POOL.why : "rendered on one thread, pool " + POOL.why), POOL.ok ? "ok" : "warn"); } catch (e) {}
   return POOL.ok;
 }
 function _poolOff(why){
   if (!POOL.ok) return;
   POOL.ok = false; POOL.why = "off (" + why + ")";
   console.warn("preview render: pool " + POOL.why + "; rendering on the page");
+  setTimeout(() => { try { appendLog("preview: the worker pool stopped (" + why + (POOL.err ? ": " + POOL.err : "") + "); sliders now render on one thread and are slower", "warn"); } catch (e) {} }, 300);
   for (const w of POOL.workers) try { w.terminate(); } catch (e) {}
   POOL.workers = []; POOL.n = 0;
   RCACHE.key = "";                                   // the cached stage A may be half-written
@@ -4359,7 +4369,11 @@ function _parWork(t, S, ctl, K, rows){
     if (c >= K) break;
     const y0 = c*rows, y1 = Math.min(S.H, y0 + rows);
     try { if (t === "A") _stageA(S, y0, y1); else if (t === "B") _stageB(S, y0, y1); else _passApply(S, y0, y1); }
-    catch (e){ Atomics.store(ctl, 2, 1); }
+    catch (e){
+      Atomics.store(ctl, 2, 1);
+      // the reason goes to the page, so a failing pool says why (2026-12-08)
+      try { const m = String(e && e.message || e); if (typeof window === "undefined") postMessage({t: "err", e: m}); else POOL.err = m; } catch (_) {}
+    }
   }
   Atomics.add(ctl, 0, 1);
 }
@@ -4375,9 +4389,11 @@ function _parRun(t, S){
   let d = null;
   if ((t === "B" || t === "P") && !_isShared(S.OUT)){
     d = S.OUT;
-    if (!POOL.out || POOL.out.length !== d.length) POOL.out = new Uint8ClampedArray(new SharedArrayBuffer(d.length));
-    if (t === "P") POOL.out.set(d);                  // the passes read the picture too
-    S = Object.assign({}, S, {OUT: POOL.out});
+    // one shared picture per size (the full one and the draft's)
+    POOL.outs = POOL.outs || {};
+    const po = POOL.outs[d.length] || (POOL.outs[d.length] = new Uint8ClampedArray(new SharedArrayBuffer(d.length)));
+    if (t === "P") po.set(d);                        // the passes read the picture too
+    S = Object.assign({}, S, {OUT: po});
   }
   // strips: a multiple of 6 rows (whole draft blocks for steps 2 and 3), ~4 per thread
   const rows = 6*Math.max(1, Math.ceil(H/(6*4*(POOL.n + 1))));
@@ -4623,9 +4639,81 @@ function _fsDone(m){
   POOL.fsRuns++;
   console.log("final sharpening", Math.round(performance.now()-r.t0), "ms (" + POOL.n + " workers)");
 }
+// THE DRAFT SET (2026-12-08). While a control is dragged the WHOLE render --
+// every stage, the look, the glow, the cinematic finish, the overlays -- runs
+// on a small copy of the layers (every 2nd, 3rd or 4th pixel each way) and
+// the small picture is drawn up to size, smoothly. Before, only stage A was
+// thinned (and its blocks copied out, which looked coarse), while stage B,
+// the look and every pass after it ran at full size on each move: a draft
+// cost almost as much as the full picture. Everything in the render reads
+// its sizes from GEO (W, H, cx, cy, R, decim) and its pixels from L, as it
+// must for sets of different preview sizes, so the small set is a second
+// GEO and L, swapped in for the length of one render. The full picture
+// follows when the control rests, as before, on the full set.
+const DSET = {DS: 0, geo: null, src: new Map(), L: null, GEO: null, out: null, cv: null, ctx: null,
+              cache: {L: null, N: 0, key: "", draft: false}, ring: {key: "", src: null, m: null, Y: null, a: null}};
+let DRAFT_SET = null;
+function draftSet(DS){
+  const W = GEO.W, H = GEO.H, N = W*H, w = Math.ceil(W/DS), h = Math.ceil(H/DS), n = w*h;
+  const D = DSET;
+  if (D.DS !== DS || D.geo !== GEO || !D.L){
+    D.DS = DS; D.geo = GEO; D.src = new Map(); D.L = {};
+    D.GEO = Object.assign({}, GEO, {W: w, H: h, cx: GEO.cx/DS, cy: GEO.cy/DS, R: GEO.R/DS, decim: (GEO.decim || 4)*DS});
+    if (GEO.Rmask != null) D.GEO.Rmask = GEO.Rmask/DS;
+    if (GEO.stars) D.GEO.stars = GEO.stars.map(t => Object.assign({}, t, {cy: t.cy/DS, cx: t.cx/DS, rin: t.rin/DS, rout: t.rout/DS,
+      y0: Math.floor(t.y0/DS), x0: Math.floor(t.x0/DS), h: Math.ceil(t.h/DS) + 1, w: Math.ceil(t.w/DS) + 1}));
+    if (GEO.comets) D.GEO.comets = GEO.comets.map(c => Object.assign({}, c, {cy: c.cy/DS, cx: c.cx/DS, half: c.half/DS}));
+    D.cv = document.createElement("canvas"); D.cv.width = w; D.cv.height = h;
+    D.ctx = D.cv.getContext("2d"); D.out = D.ctx.createImageData(w, h);
+    D.cache = {L: null, N: 0, key: "", draft: false}; D.ring = {key: "", src: null, m: null, Y: null, a: null};
+  }
+  // a layer is thinned once, and again only when the page replaces it
+  for (const k in D.L) if (!(k in L)){ delete D.L[k]; D.src.delete(k); }
+  for (const k in L){
+    const a = L[k];
+    if (D.src.get(k) === a) continue;
+    D.src.set(k, a);
+    if (!a || !ArrayBuffer.isView(a) || (a.length !== N && a.length !== 4*N)){ D.L[k] = a; continue; }
+    const c = a.length === N ? 1 : 4, b = new a.constructor(n*c);
+    if (c === 1){ for (let y = 0, j = 0; y < h; y++){ const o = y*DS*W; for (let x = 0; x < w; x++, j++) b[j] = a[o + x*DS]; } }
+    else { for (let y = 0, j = 0; y < h; y++){ const o = y*DS*W*4; for (let x = 0; x < w; x++, j += 4){ const i = o + x*DS*4; b[j] = a[i]; b[j+1] = a[i+1]; b[j+2] = a[i+2]; b[j+3] = a[i+3]; } } }
+    if (k === "r" || k === "rmask") for (let i = 0; i < n; i++) b[i] /= DS;      // radii are in the set's own pixels
+    D.L[k] = b; D.cache.key = "";
+  }
+  return D;
+}
+// what the last renders cost, for the log line (renderStats)
+const RT = {full: null, draft: null, said: false};
 function renderNow(){
   if (CURVE) CURVE.draw();
   if (!ready) return;
+  const DS = (RENDER_DRAFT && RENDER_DRAFT_STEP > 1 && GEO && GEO.W*GEO.H > 120000) ? RENDER_DRAFT_STEP : 1;
+  const t0 = performance.now();
+  if (DS === 1){
+    const T = _renderCore();
+    if (T){ T.total = performance.now() - t0; T.DS = 1; RT.full = T; }
+    return;
+  }
+  const S = draftSet(DS), L0 = L, G0 = GEO, o0 = out;
+  let T = null;
+  L = S.L; GEO = S.GEO; out = S.out; DRAFT_SET = S;
+  try { T = _renderCore(); }
+  finally { L = L0; GEO = G0; out = o0; DRAFT_SET = null; }
+  const t1 = performance.now();
+  S.ctx.putImageData(S.out, 0, 0);
+  // drawn up to size: the small pixel (x, y) is the full picture's (x DS, y DS)
+  octx.save();
+  octx.imageSmoothingEnabled = true; octx.imageSmoothingQuality = "high";
+  octx.globalCompositeOperation = "copy";
+  const off = -(DS - 1)/2;
+  octx.drawImage(S.cv, off, off, S.GEO.W*DS, S.GEO.H*DS);
+  octx.restore();
+  pxhDirty();
+  draw();
+  if (T){ T.draw = performance.now() - t1; T.total = performance.now() - t0; T.DS = DS; RT.draft = T; }
+}
+function _renderCore(){
+  const _T = {t: performance.now()}, _tm = k => { const n = performance.now(); _T[k] = (_T[k] || 0) + n - _T.t; _T.t = n; };
   let P = effParams();   // sliders with the hidden groups and controls bypassed
   // the corona no longer holds the prominences when the layer is there -- see render.py
   if (GEO.hasPromLayer) P = Object.assign({}, P, {promGain:0, promDetail:0, promChroma:0});
@@ -4793,7 +4881,7 @@ function renderNow(){
       d[j]=b; d[j+1]=b; d[j+2]=b; d[j+3]=255;
     }
   } else {
-    const C = RCACHE, keyA = stageKeyA(P);
+    const C = DRAFT_SET ? DRAFT_SET.cache : RCACHE, keyA = stageKeyA(P);
     let needA = !(C.L === L && C.N === N && C.key === keyA);
     if (!needA && C.draft && !RENDER_DRAFT) needA = true;
     if (needA){
@@ -4803,7 +4891,7 @@ function renderNow(){
       }
       // stage A over row strips, on every core when the pool is up (2026-10-16);
       // _stageA holds the pixel arithmetic, unchanged
-      const SA = {P, N, W: GEO.W, H: GEO.H, DEC, draft: RENDER_DRAFT, DS: RENDER_DRAFT_STEP,
+      const SA = {P, N, W: GEO.W, H: GEO.H, DEC, draft: false, DS: 1,
                   fnMix, detailGain, baseLift, envGamma, radialFlatten, innerMix, innerDim, promGain,
                   temp, satur, hlDesat, discLevel, discTrim, earthShine, knee, LOGK, KK, LKN, RPROF, SKYP, SKYPM,
                   BC, CG, CN, lvl, HMIX, HN, HG, HSPAN, HZS, HZR, HZF, HZSIGN, HTH, HRSP, HATT, HSGS, HK,
@@ -4811,13 +4899,14 @@ function renderNow(){
                   CT: ((P.colourMode|0) === 2) ? monoTintLut(P) : null,
                   V0: C.V0, V1: C.V1, V2: C.V2, EG: C.EG};
       _parRun("A", SA);
-      C.L = L; C.N = N; C.key = keyA; C.draft = RENDER_DRAFT;
+      C.L = L; C.N = N; C.key = keyA; C.draft = false; _T.A = 1;
     }
     // stage B over row strips (2026-10-16); _stageB holds the arithmetic, unchanged
     const SB = {N, W: GEO.W, H: GEO.H, ig, ib, bgBlack, TLUT, MLUT,
                 V0: C.V0, V1: C.V1, V2: C.V2, EG: C.EG, OUT: d};
     _parRun("B", SB);
   }
+  _tm("stages");
   // contain whites: scale the whole picture so the 99.99th percentile of its luminance sits at the ceiling
   // with an inner corona level, contain whites runs in lookPass, after the level step
   if ((P.containWhites||1) < 0.999 && (VIEW === "composite" || VIEW === "moon") && !((P.coronaLevel||0) > 0)){
@@ -4833,16 +4922,23 @@ function renderNow(){
     const SP = {W: GEO.W, H: GEO.H, OUT: d, LK: _lookPrep(d, P), ID: _indetPrep(P), BD: _bdetPrep(P), TD: _tdetPrep(P)};
     if (SP.LK || SP.ID || SP.BD || SP.TD) _parRun("P", SP);
   }
+  _tm("look");
   // the final sharpening copies the picture BEFORE the prominence layer goes on,
   // and lays the layer on after it -- the order render.py uses
   scheduleFinal(out);
   if (VIEW === "composite" || VIEW === "moon") moonGlowPass(out.data, P);
+  _tm("glow");
   if (VIEW === "composite") cinePass(out.data, P);
+  _tm("finish");
   if (VIEW === "composite"){ promOverlay(out.data); cometOverlay(out.data); starOverlay(out.data); }
   if (VIEW === "moon") moonMask(out.data, P);
   ringPass(out.data, P);
+  _tm("overlays");
+  if (DRAFT_SET) return _T;                           // the small picture is drawn up by renderNow
   octx.putImageData(out, 0, 0); pxhDirty();
   draw();
+  _tm("draw");
+  return _T;
 }
 // THE DIAMOND-RING OVERLAY -- render.py screens it LAST, after the look, the
 // detail passes, the sharpening and the prominence/star layers. The page used
@@ -4851,8 +4947,9 @@ function renderNow(){
 // Only the ring's own light is screened on, with its own colour, highlight
 // and fall-off controls -- render.ring_light (2026-11-19), mirrored here.
 // The layer is display-encoded over the bead's own peak: lin = (v/255)^2.2.
-const RINGM = {key: "", src: null, m: null, Y: null, a: null};
+const RINGM0 = {key: "", src: null, m: null, Y: null, a: null};
 function ringMask(P){
+  const RINGM = DRAFT_SET ? DRAFT_SET.ring : RINGM0;
   const W = GEO.W, H = GEO.H, N = W*H, dec = GEO.decim || 4, pk = +(GEO.contact_peak || 1);
   const key = [W, H, pk, P.ringSize, P.ringScale, P.ringDX, P.ringDY].join(",");
   if (RINGM.key === key && RINGM.src === L.contact && RINGM.m) return RINGM;
@@ -4936,11 +5033,13 @@ function detailFade(P){
   }
   return A;
 }
-let DFADE = null, DFADE_KEY = "";
+// one per set (the full one and the draft's), so a drag does not rebuild both each time
+const DFADE = [{k: "", a: null}, {k: "", a: null}];
 function detailFadeCached(P){
   const k = String(P.detailStart ?? 8) + "|" + (P.limbSoft||0) + "|" + (P.limbSoftR||1.4) + "|" + (L.r ? L.r.length : 0);
-  if (k !== DFADE_KEY){ DFADE = _toShared(detailFade(P)); DFADE_KEY = k; }
-  return DFADE;
+  const c = DFADE[DRAFT_SET ? 1 : 0];
+  if (k !== c.k){ c.a = _toShared(detailFade(P)); c.k = k; }
+  return c.a;
 }
 // THE FILAMENT DETAIL LAYER -- render.py, after the inner detail: the picture
 // times exp(bandDetail x layer); 16-bit, signed over +-BDET_SPAN.
@@ -5099,7 +5198,8 @@ function moonGlowPass(d, P){
   const W = GEO.W, H = GEO.H, cy = GEO.cy, cx = GEO.cx, R = GEO.R;
   if (d.length !== W*H*4) return;
   const shp = GEO.glow_shape || null; if (!shp || !shp.length) return;
-  const NB = 720, r0 = 1.02, r1 = 1.04;
+  // in a draft of a small Moon the ring would be thinner than a pixel: at least two there
+  const NB = 720, r0 = 1.02, r1 = DRAFT_SET ? Math.max(1.04, r0 + 2/R) : 1.04;
   const sum = new Float64Array(NB*3), cnt = new Float64Array(NB);
   const ymin = Math.max(0, Math.floor(cy - r1*R)), ymax = Math.min(H-1, Math.ceil(cy + r1*R));
   const xmin = Math.max(0, Math.floor(cx - r1*R)), xmax = Math.min(W-1, Math.ceil(cx + r1*R));
@@ -7737,13 +7837,21 @@ function cometOverlay(d){
     }
   }
 }
+const STARG = {g: null, n: 0};
 function starOverlay(d){
   if (!GEO || !GEO.hasStars || !L.st_L || !GEO.stars) return;
   const P = effParams(); const s = P.starStrength ?? 1; if (!(s > 0)) return;
   let sat = P.starColour ?? 1; if ((P.colourMode|0) === 1) sat = 0;
   const sc = GEO.stLMax || 1, cg = GEO.coronaGain || [1,1,1], W = GEO.W, H = GEO.H;
   const SL = L.st_L, SN = L.st_N;
-  const gains = GEO.stars.map(t => _starHpMad(d, W, H, t.cy, t.cx, t.rin, t.rout)/Math.max(t.sig, 1e-30));
+  // a draft has too few pixels in a star's ring to measure the grain there:
+  // it takes the gains the last full picture measured (2026-12-08)
+  let gains;
+  if (DRAFT_SET && STARG.g && STARG.n === GEO.stars.length) gains = STARG.g;
+  else {
+    gains = GEO.stars.map(t => _starHpMad(d, W, H, t.cy, t.cx, t.rin, t.rout)/Math.max(t.sig, 1e-30));
+    if (!DRAFT_SET){ STARG.g = gains; STARG.n = gains.length; }
+  }
   GEO.stars.forEach((t, i) => {
     const g = gains[i]; if (!(g > 0)) return;
     let c0 = t.c[0]*cg[0], c1 = t.c[1]*cg[1], c2 = t.c[2]*cg[2];
@@ -7965,12 +8073,27 @@ async function galOpen(){
 }
 var GAL_RENDER = false;
 
-// RENDER SCHEDULING. One render per animation frame at most. While a control
-// is being moved (input in the last 150 ms) and a full render takes longer
-// than 60 ms, the frame is drawn as a draft at a half or a third of the resolution; the full picture
-// follows 180 ms after the last move.
+// RENDER SCHEDULING (2026-12-08). One render per animation frame at most.
+// While a control is being moved (input in the last 150 ms) the frame is
+// drawn at full size if the machine does that in about a thirtieth of a
+// second; if not, as a draft on the small set (renderNow), at the largest
+// size that does: a half, a third or a quarter each way. What a full picture
+// costs is measured, separately for a control that needs stage A again and for
+// one that does not (tone, look, glow: much cheaper), and what a draft costs is
+// measured too and corrects the choice. The full picture follows 180 ms after
+// the last move.
 let raf = null, _lastInput = 0, _fullMs = 0, _fullTimer = null;
+const RSPEED = {A: 0, B: 0, d: {}, target: 33};
 function noteInput(){ _lastInput = performance.now(); }
+function draftStepFor(needA){
+  const full = (needA ? RSPEED.A : RSPEED.B) || _fullMs;
+  if (!(full > RSPEED.target)) return 1;
+  for (let DS = 2; DS <= 4; DS++){
+    const m = RSPEED.d[DS + (needA ? "A" : "B")];      // measured at this size, else from the full picture's
+    if ((m || full/(DS*DS) + 3) <= RSPEED.target*1.25) return DS;
+  }
+  return 4;
+}
 function scheduleRender(){
   histSoon();
   if (GAL_RENDER) return;
@@ -7978,16 +8101,42 @@ function scheduleRender(){
   raf = requestAnimationFrame(() => {
     raf = null;
     const now = performance.now();
-    const draft = (now - _lastInput < 150) && _fullMs > 60;
-    RENDER_DRAFT = draft; RENDER_DRAFT_STEP = _fullMs > 700 ? 3 : 2;
+    let DS = 1, needA = true;
+    if (now - _lastInput < 150 && ready){
+      try { needA = stageKeyA(effParams()) !== RCACHE.key; } catch (e) {}
+      DS = draftStepFor(needA);
+    }
+    const draft = DS > 1;
+    RENDER_DRAFT = draft; RENDER_DRAFT_STEP = draft ? DS : 2;
     const t0 = performance.now();
     try { renderNow(); } finally { RENDER_DRAFT = false; }
-    if (!draft) _fullMs = performance.now() - t0;
+    const ms = performance.now() - t0;
+    if (!draft){
+      _fullMs = ms;
+      RSPEED[(RT.full && RT.full.A) ? "A" : "B"] = ms;
+    } else {
+      const k = DS + ((RT.draft && RT.draft.A) ? "A" : "B");
+      RSPEED.d[k] = RSPEED.d[k] ? 0.7*RSPEED.d[k] + 0.3*ms : ms;
+    }
     markDefaults();
     if (!draft && ready && typeof RG !== "undefined") rgSchedule();
     if (_fullTimer){ clearTimeout(_fullTimer); _fullTimer = null; }
-    if (draft) _fullTimer = setTimeout(() => { _fullTimer = null; _lastInput = 0; scheduleRender(); }, 180);
+    if (draft) _fullTimer = setTimeout(() => { _fullTimer = null; _lastInput = 0; scheduleRender(); renderStatsSoon(); }, 180);
+    else if (now - _lastInput < 150) renderStatsSoon();
   });
+}
+// ONE LINE IN THE LOG, once per result, after the first control was moved:
+// what the preview costs on this machine (the app's window has no console).
+let _rsT = null;
+function renderStatsSoon(){ if (RT.said) return; clearTimeout(_rsT); _rsT = setTimeout(renderStats, 900); }
+function renderStats(){
+  if (RT.said || !RT.full || !GEO) return;
+  RT.said = true;
+  const f = T => ["stages", "look", "glow", "finish", "overlays", "draw"].map(k => k + " " + Math.round(T[k] || 0)).join(", ");
+  let m = `preview: ${GEO.W} x ${GEO.H} px, ${POOL.ok ? POOL.why : "one thread"}; full picture ${Math.round(RT.full.total)} ms (${f(RT.full)})`;
+  if (RT.draft) m += `; while a control moves ${Math.round(RT.draft.total)} ms at 1/${RT.draft.DS} size (${f(RT.draft)})`;
+  else m += "; shown at full size while a control moves";
+  try { appendLog(m); } catch (e) {}
 }
 
 
@@ -10539,14 +10688,31 @@ document.querySelectorAll(".group .grouphead .reset").forEach(b => b.addEventLis
   if (grp.querySelector("#colourmode")){ P.colourMode = 0; syncColourMode(); }
   scheduleRender();
 }));
-// Shift + arrow moves a slider ten steps
+// ARROW KEYS ON A SLIDER (2026-12-08): one step, with Shift ten. In the Mac
+// app (Safari's engine) a click does not give a slider the keyboard focus,
+// so the arrows did nothing there; the slider last pressed is focused on
+// pressing and takes the arrows while nothing else has the focus.
+let LAST_RANGE = null;
+document.addEventListener("pointerdown", e => {
+  const el = e.target && e.target.closest ? e.target.closest("input[type=range]") : null;
+  if (el){ LAST_RANGE = el; try { el.focus({preventScroll: true}); } catch (_) {} }
+  else if (!(e.target && e.target.closest && e.target.closest(".ctl, .erange"))) LAST_RANGE = null;
+}, true);
 document.addEventListener("keydown", e => {
-  const el = e.target; if (!(el instanceof HTMLInputElement) || el.type !== "range" || !e.shiftKey) return;
   if (e.key !== "ArrowLeft" && e.key !== "ArrowRight" && e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  if (typeof FPV !== "undefined" && FPV) return;
+  const ae = document.activeElement;
+  let el = (e.target instanceof HTMLInputElement && e.target.type === "range") ? e.target : null;
+  if (!el && (!ae || ae === document.body || ae === document.documentElement) && LAST_RANGE && document.contains(LAST_RANGE)
+      && LAST_RANGE.offsetParent !== null) el = LAST_RANGE;
+  if (!el || el.disabled) return;
   e.preventDefault();
   const step = parseFloat(el.step) || 0.01, dir = (e.key === "ArrowRight" || e.key === "ArrowUp") ? 1 : -1;
-  el.value = Math.min(parseFloat(el.max), Math.max(parseFloat(el.min), parseFloat(el.value) + dir*10*step));
-  el.dispatchEvent(new Event("input", {bubbles:true}));
+  const v = Math.min(parseFloat(el.max), Math.max(parseFloat(el.min), parseFloat(el.value) + dir*(e.shiftKey ? 10 : 1)*step));
+  el.value = v;
+  el.dispatchEvent(new Event("input", {bubbles: true}));
+  clearTimeout(el._chg); el._chg = setTimeout(() => el.dispatchEvent(new Event("change", {bubbles: true})), 350);
 });
 // What will Start do? The cached run's options come from the server; the
 // controls are compared with them here, the differing ones get an amber mark,

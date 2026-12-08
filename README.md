@@ -1,6 +1,6 @@
 # EclipseForgeHDR
 
-**High-Dynamic-Range Solar Eclipse Image Processing** — version 0.35.0
+**High-Dynamic-Range Solar Eclipse Image Processing** — version 0.35.1
 
 ![Total solar eclipse corona processed with EclipseForgeHDR](docs/images/EFHDRshowpiece.jpg)
 
@@ -23,9 +23,9 @@ From the [**Releases page**](https://github.com/naugustin77/EclipseForgeHDR/rele
 
 | | |
 |---|---|
-| **Mac** with Apple silicon (M1 and later) | `EclipseForgeHDR-0.35.0-macOS-arm64.dmg` |
-| **Mac** with an Intel processor | `EclipseForgeHDR-0.35.0-macOS-x86_64.dmg` |
-| **Windows** 10 and 11 | `EclipseForgeHDR-0.35.0-Windows-Setup.exe` |
+| **Mac** with Apple silicon (M1 and later) | `EclipseForgeHDR-0.35.1-macOS-arm64.dmg` |
+| **Mac** with an Intel processor | `EclipseForgeHDR-0.35.1-macOS-x86_64.dmg` |
+| **Windows** 10 and 11 | `EclipseForgeHDR-0.35.1-Windows-Setup.exe` |
 
 - **Mac:** open the .dmg and drag EclipseForgeHDR onto the Applications folder.
   The app is not signed by Apple, so macOS blocks the first start: open
@@ -130,6 +130,18 @@ on the sky.
 |:---:|:---:|
 | ![Tab 7, Plan: where](docs/images/EclipseForgeHDR_GUI_Tab7_Where.jpg) | ![Tab 7, Plan: camera and exposure](docs/images/EclipseForgeHDR_GUI_Tab7_Camera.jpg) |
 | **Where:** the path of totality for 2 August 2027, coloured by how often the sky was clear in past years | **Camera and exposure:** the bracket for this camera at this place, and how each shutter speed exposes the corona |
+
+## New in 0.35.1
+
+- **Smoother sliders in the Result tab.** While a control is dragged, the
+  whole preview is computed on a small copy of the picture and drawn up to
+  size smoothly, at the largest size your machine draws fluently (full size
+  on a fast one). Before, a draft showed coarse blocks and still cost almost
+  as much as the full picture. The helper threads of the preview, which had
+  been off since 0.34.0, work again. The full picture when the control rests
+  is unchanged.
+- **Mac and Windows app:** text can be selected and copied, and the arrow
+  keys move the slider last pressed (one step, with Shift ten).
 
 ## New in 0.35.0
 

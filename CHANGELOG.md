@@ -5,6 +5,43 @@ Newest first. Entries from 0.6.1 onward were written at the time. The 0.7.2 –
 own version and from the development record; where a change cannot be pinned to
 an exact version it is filed under the release it is known to precede.
 
+## 0.35.1
+
+**No re-stack:** 0.35.0 caches are reused.
+
+**Result tab: smoother sliders**
+- While a control is dragged, the whole render (every stage, the look, the
+  Moon glow, the cinematic finish, the overlays) runs on a small copy of the
+  layers, and the small picture is drawn up to size smoothly. Before, only
+  the first stage was thinned and its blocks copied out, which looked coarse,
+  while the tone stage, the look and every pass after it ran at full size on
+  every move: a draft cost almost as much as the full picture.
+- The draft's size is chosen from what the machine measures: full size if a
+  full picture takes about a thirtieth of a second, else a half, a third or a
+  quarter each way. A control that does not need the first stage again (tone,
+  look, glow) is measured separately and gets the larger size.
+- The full picture follows when the control rests, as before, and is the
+  same bytes as in 0.35.0 (checked in five views, with glow, finish and
+  vignette on, with and without the helper threads). A draft differs from it
+  by 0.5 to 0.7 of 255 levels on average.
+- The preview's helper threads had been off since 0.34.0: a function the
+  Moon's soft edge uses was missing from their code, every thread failed on
+  its first strip, the page switched them off without a word, and every
+  redraw ran on one thread. They work again. The Mac app's web view reports
+  8 cores at most; the app now counts the machine's fast cores itself and
+  the preview uses up to 16 threads.
+- Measured in a test browser with two slow cores at 1338 x 926 px: 650 to
+  835 ms per redraw before, 47 to 78 ms now.
+- The log says how the preview is drawn ("preview: rendered on N threads")
+  and, once per result after the first control was moved, what a full
+  picture and a draft cost by part. If the threads stop, it says why.
+
+**App (Mac and Windows)**
+- Text can be selected and copied (log, notes, card texts).
+- The arrow keys move the slider last pressed, one step, with Shift ten
+  steps, as in a browser. In the Mac app a click did not give the slider the
+  keyboard focus, so the arrows did nothing.
+
 ## 0.35.0
 
 **Re-stack once:** 0.34.0 caches are not reused (the stack changed for mixed

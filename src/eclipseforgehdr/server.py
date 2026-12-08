@@ -2987,6 +2987,30 @@ def _thin_info(ly):
         return {"thin": False, "error": str(e)}
 
 
+_CORES = []
+
+
+def _fast_cores():
+    """The machine's fast cores, for the page's preview threads (2026-12-08).
+    The Mac app's web view reports at most 8 cores whatever the machine has;
+    on Apple silicon the performance cores are counted, elsewhere all."""
+    if _CORES:
+        return _CORES[0]
+    import sys
+    n = os.cpu_count() or 1
+    if sys.platform == "darwin":
+        try:
+            import subprocess
+            r = subprocess.run(["sysctl", "-n", "hw.perflevel0.logicalcpu"], capture_output=True, text=True, timeout=3)
+            v = int(r.stdout.strip())
+            if v > 0:
+                n = v
+        except Exception:
+            pass
+    _CORES.append(int(n))
+    return _CORES[0]
+
+
 @app.get("/api/geometry")
 def get_geometry():
     ly = STATE["layers"]
@@ -3001,6 +3025,7 @@ def get_geometry():
         fh, fw = h * ly.prev_decim, w * ly.prev_decim
     return jsonify({"ok": True, "W": w, "H": h, "cy": cy, "cx": cx, "R": R,
                     "fullW": int(fw), "fullH": int(fh),
+                    "cores": _fast_cores(),
                     "defaults": defaults_for(getattr(ly, "mode", None)),
                     "version": __version__,
                     "app": _BRAND_NAME, "lab": _BRAND_LAB,

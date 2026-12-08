@@ -143,7 +143,7 @@ def main():
     # when the server answers (the first start unpacks numpy, scipy and the
     # rest, which can take some seconds)
     win = webview.create_window(WINDOW_TITLE, html=_page("Starting …"),
-                                width=1600, height=1000, min_size=(1000, 700))
+                                width=1600, height=1000, min_size=(1000, 700), text_select=True)
 
     def _load():
         if _wait_for_server():

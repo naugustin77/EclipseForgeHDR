@@ -17,7 +17,7 @@ class Eclipseforgehdr < Formula
   homepage "https://github.com/naugustin77/EclipseForgeHDR"
   url "file://#{ENV["ECLIPSEFORGE_SRC"] || File.expand_path("..", __dir__)}",
       using: :git, branch: "main"
-  version "0.35.0"
+  version "0.35.1"
   head "https://github.com/naugustin77/EclipseForgeHDR.git", branch: "main"
 
   depends_on "python@3.12"
