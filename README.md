@@ -1,6 +1,6 @@
 # EclipseForgeHDR
 
-**High-Dynamic-Range Solar Eclipse Image Processing** — version 0.35.1
+**High-Dynamic-Range Solar Eclipse Image Processing** — version 0.35.2
 
 ![Total solar eclipse corona processed with EclipseForgeHDR](docs/images/EFHDRshowpiece.jpg)
 
@@ -23,9 +23,9 @@ From the [**Releases page**](https://github.com/naugustin77/EclipseForgeHDR/rele
 
 | | |
 |---|---|
-| **Mac** with Apple silicon (M1 and later) | `EclipseForgeHDR-0.35.1-macOS-arm64.dmg` |
-| **Mac** with an Intel processor | `EclipseForgeHDR-0.35.1-macOS-x86_64.dmg` |
-| **Windows** 10 and 11 | `EclipseForgeHDR-0.35.1-Windows-Setup.exe` |
+| **Mac** with Apple silicon (M1 and later) | `EclipseForgeHDR-0.35.2-macOS-arm64.dmg` |
+| **Mac** with an Intel processor | `EclipseForgeHDR-0.35.2-macOS-x86_64.dmg` |
+| **Windows** 10 and 11 | `EclipseForgeHDR-0.35.2-Windows-Setup.exe` |
 
 - **Mac:** open the .dmg and drag EclipseForgeHDR onto the Applications folder.
   The app is not signed by Apple, so macOS blocks the first start: open
@@ -130,6 +130,14 @@ on the sky.
 |:---:|:---:|
 | ![Tab 7, Plan: where](docs/images/EclipseForgeHDR_GUI_Tab7_Where.jpg) | ![Tab 7, Plan: camera and exposure](docs/images/EclipseForgeHDR_GUI_Tab7_Camera.jpg) |
 | **Where:** the path of totality for 2 August 2027, coloured by how often the sky was clear in past years | **Camera and exposure:** the bracket for this camera at this place, and how each shutter speed exposes the corona |
+
+## New in 0.35.2
+
+- **Mac app: the Result tab's preview is several times faster.** With Corona
+  glow on, a full picture took about a second in the Mac app; it now takes
+  about a fifth of that (measured on one fast Mac: 1241 ms before, 188 ms
+  after), and a control drags smoothly. Browsers and the Windows app were not
+  slow in this way and gain a little.
 
 ## New in 0.35.1
 

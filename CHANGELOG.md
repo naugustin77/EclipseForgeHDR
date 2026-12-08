@@ -5,6 +5,32 @@ Newest first. Entries from 0.6.1 onward were written at the time. The 0.7.2 –
 own version and from the development record; where a change cannot be pinned to
 an exact version it is filed under the release it is known to precede.
 
+## 0.35.2
+
+**No re-stack:** 0.35.0 and 0.35.1 caches are reused.
+
+**Result tab in the Mac app: the preview is several times faster**
+- The Mac app shows the page in the system's web view (Safari's engine). In
+  it, a pixel loop written out inside a long function ran many times slower
+  than the same loop in a small function of its own. Measured on one fast Mac
+  (preview 1998 x 1313 px, 12 threads): the cinematic finish's glow loop took
+  898 ms inside its long function and 19 ms moved out of it (20 ms for the
+  unchanged loop in a function of its own); the full picture 1241 ms before,
+  188 ms after; a quarter-size draft 87 ms before, 16 ms after.
+- All pixel loops of the cinematic finish (corona glow, Moon in the sky's
+  colour, vignette) and of the look's whole-picture numbers are now small
+  functions. Same arithmetic in the same order: the picture is the same bytes
+  as in 0.35.1 (checked in five views, with glow, Moon in the sky's colour,
+  vignette, corona level, sky lift, Moon colour, contain whites and highlight
+  compression on).
+- While a control is dragged, the picture is drawn at full size if a full
+  picture takes up to 40 ms, else at the largest of a half, a third or a
+  quarter that takes up to 50 ms (0.35.1 aimed at 33 ms and so chose a
+  smaller draft more often).
+- The log's preview line breaks the cinematic finish down by step.
+- Browsers and the Windows app were not slow in this way; they gain a little
+  (the glow loop 46 to 29 ms in a test browser).
+
 ## 0.35.1
 
 **No re-stack:** 0.35.0 caches are reused.

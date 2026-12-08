@@ -4009,7 +4009,10 @@ function _gauss(src, W, H, sigma){
     for (let y=0;y<H;y++){ const o=y*W, u=(y>0?y-1:y)*W, d=(y<H-1?y+1:y)*W; for (let x=0;x<W;x++) out[o+x]=a*tmp[u+x]+b*tmp[o+x]+a*tmp[d+x]; }
     return out;
   }
-  const bxs = _boxesForGauss(sigma, 3); let a = Float32Array.from(src), b = out;
+  // new Float32Array(src), not Float32Array.from(src): the same copy, but .from
+  // goes element by element through the iterator in Safari's engine (the Mac
+  // app's), which made every blur about a hundred times slower there (2026-12-08)
+  const bxs = _boxesForGauss(sigma, 3); let a = new Float32Array(src), b = out;
   for (const bw of bxs){ const r=(bw-1)/2; _boxBlurH(a, b, W, H, r); _boxBlurV(b, a, W, H, r); }
   return a;
 }
@@ -4928,7 +4931,7 @@ function _renderCore(){
   scheduleFinal(out);
   if (VIEW === "composite" || VIEW === "moon") moonGlowPass(out.data, P);
   _tm("glow");
-  if (VIEW === "composite") cinePass(out.data, P);
+  if (VIEW === "composite"){ cinePass(out.data, P); _T.cine = Object.assign({}, CINE_T); }
   _tm("finish");
   if (VIEW === "composite"){ promOverlay(out.data); cometOverlay(out.data); starOverlay(out.data); }
   if (VIEW === "moon") moonMask(out.data, P);
@@ -5094,6 +5097,75 @@ function lookChromaB(t, b){
 // THE CINEMATIC FINISH (2026-11-19) -- render.py cine(), same order: corona
 // glow, Moon in the sky's colour, vignette; after the Moon glow.
 const GLOW_DETAIL = 0.5, GLOW_ON_MOON = 0.15;
+// THE CINEMATIC FINISH'S PIXEL LOOPS, EACH IN A SMALL FUNCTION OF ITS OWN
+// (2026-12-08). Written out inside cinePass, a long function, they ran many
+// times slower in the Mac app (Safari's engine) than in a function of their
+// own: the mix alone took 898 ms of a 1241 ms full picture there (a fast Mac,
+// 1998 x 1313 px), and 19 ms after it was moved out; the very same loop,
+// unchanged but in its own function, 20 ms. So: NO PIXEL LOOP INSIDE A LONG
+// FUNCTION. Same arithmetic in the same order, so the same bytes.
+function _cineEdge(al, rr, rm, N, dt, q, dsw){
+  for (let i = 0; i < N; i++){ const e = (rr[i]-(rm[i]+dt+q-dsw))/dsw; al[i] = 1 - (e<0?0:e>1?1:e); }
+}
+function _cineSource(sm, d, al, W, f, w, h){
+  for (let y = 0, j = 0; y < h; y++){
+    const o = y*f*W;
+    for (let x = 0; x < w; x++, j++){
+      const i = o + x*f, k = i*4;
+      const Y = (0.2126*d[k] + 0.7152*d[k+1] + 0.0722*d[k+2])/255, t = (Y - 0.45)/0.55;
+      sm[j] = (t < 0 ? 0 : t > 1 ? 1 : t)*(1 - al[i]);
+    }
+  }
+}
+function _cineChan(a, d, N, c){ for (let i = 0, k = c; i < N; i++, k += 4) a[i] = d[k]/255; }
+function _cineMix(d, W, H, f, w, h, g, gm, al, c0, c1, c2, b0, b1, b2, ga, K0, K1, K2){
+  // the glow's coarse grid, column by column: where it is read and how it is weighted
+  const XA = new Int32Array(W), XB = new Int32Array(W), FX = new Float64Array(W);
+  for (let x = 0; x < W; x++){ const gx = Math.min(x/f, w-1), xa = Math.floor(gx); XA[x] = xa; XB[x] = Math.min(xa+1, w-1); FX[x] = gx - xa; }
+  const GM = 1 - GLOW_ON_MOON, GD = GLOW_DETAIL;
+  for (let y = 0; y < H; y++){
+    const gy = Math.min(y/f, h-1), ya = Math.floor(gy), yb = Math.min(ya+1, h-1), fy = gy - ya;
+    const ra = ya*w, rb = yb*w, o = y*W;
+    for (let x = 0; x < W; x++){
+      const xa = XA[x], xb = XB[x], fx = FX[x];
+      const gv = ((g[ra+xa]*(1-fx) + g[ra+xb]*fx)*(1-fy) + (g[rb+xa]*(1-fx) + g[rb+xb]*fx)*fy)/gm;
+      const i = o + x, k = i*4, mk = 1 - GM*al[i];
+      let v, t, gl, u;
+      v = c0[i]; t = ga*gv*K0; gl = (t < 0 ? 0 : t > 1 ? 1 : t)*mk; u = v + gl*(1 - v) + GD*gl*(v - b0[i]); d[k]   = (u < 0 ? 0 : u > 1 ? 1 : u)*255;
+      v = c1[i]; t = ga*gv*K1; gl = (t < 0 ? 0 : t > 1 ? 1 : t)*mk; u = v + gl*(1 - v) + GD*gl*(v - b1[i]); d[k+1] = (u < 0 ? 0 : u > 1 ? 1 : u)*255;
+      v = c2[i]; t = ga*gv*K2; gl = (t < 0 ? 0 : t > 1 ? 1 : t)*mk; u = v + gl*(1 - v) + GD*gl*(v - b2[i]); d[k+2] = (u < 0 ? 0 : u > 1 ? 1 : u)*255;
+    }
+  }
+}
+function _cineSkyHist(h0, h1, h2, d, rr, R, lim, N){
+  let cnt = 0;
+  for (let i = 0; i < N; i++){ if (rr[i]/R <= lim) continue; const k = i*4; h0[d[k]|0]++; h1[d[k+1]|0]++; h2[d[k+2]|0]++; cnt++; }
+  return cnt;
+}
+function _cineMoonSky(d, al, N, ms, s0, s1, s2){
+  for (let i = 0; i < N; i++){
+    if (!(al[i] > 0)) continue;
+    const k = i*4, r = d[k]/255, g = d[k+1]/255, b = d[k+2]/255, Ym = 0.2126*r + 0.7152*g + 0.0722*b;
+    const q = 1 - Ym/0.6, wv = ms*al[i]*(q < 0 ? 0 : q > 1 ? 1 : q); if (!(wv > 0)) continue;
+    let u;
+    u = r*(1-wv) + Ym*s0*wv; d[k]   = (u < 0 ? 0 : u > 1 ? 1 : u)*255;
+    u = g*(1-wv) + Ym*s1*wv; d[k+1] = (u < 0 ? 0 : u > 1 ? 1 : u)*255;
+    u = b*(1-wv) + Ym*s2*wv; d[k+2] = (u < 0 ? 0 : u > 1 ? 1 : u)*255;
+  }
+}
+function _cineVignette(d, W, H, vg){
+  const hc = (H-1)/2, wc = (W-1)/2, dd = Math.hypot(H/2, W/2);
+  for (let y = 0; y < H; y++){
+    const dy = y - hc, o = y*W;
+    for (let x = 0; x < W; x++){
+      const dn = Math.hypot(dy, x - wc)/dd, q = (dn - 0.3)/0.7, t = q < 0 ? 0 : q > 1 ? 1 : q;
+      if (!(t > 0)) continue;
+      const v = 1 - vg*Math.pow(t, 1.6), k = (o + x)*4;
+      d[k] *= v; d[k+1] *= v; d[k+2] *= v;
+    }
+  }
+}
+const CINE_T = {};
 function cinePass(d, P){
   const ga = +(P && P.coronaGlow || 0), ms = +(P && P.moonSky || 0), vg = +(P && P.vignette || 0);
   if (!(ga > 0 || ms > 0 || vg > 0) || !GEO) return;
@@ -5102,19 +5174,21 @@ function cinePass(d, P){
   const DEC = GEO.decim || 4, rr = L.r, rm = L.rmask;
   if (!rr || !rm || rr.length !== N) return;
   const dsw = Math.max(1, (P.discSoft||12)*discSoftScale())/DEC, dt = (P.discTrim||0)/DEC;
+  // where the time goes, for the log line (renderStats)
+  const _ct = CINE_T; let _t = performance.now();
+  const _m = k => { const n = performance.now(); _ct[k] = n - _t; _t = n; };
+  for (const k in _ct) delete _ct[k];
   const al = new Float32Array(N);
-  for (let i = 0; i < N; i++){ const e = (rr[i]-(rm[i]+dt+2/DEC-dsw))/dsw; al[i] = 1 - (e<0?0:e>1?1:e); }
+  _cineEdge(al, rr, rm, N, dt, 2/DEC, dsw);
   const LW = [0.2126, 0.7152, 0.0722];
+  _m("edge");
   if (ga > 0){
     const f = Math.max(1, Math.round(R/100)), w = Math.ceil(W/f), h = Math.ceil(H/f);
     const sm = new Float32Array(w*h);
-    for (let y = 0, j = 0; y < h; y++) for (let x = 0; x < w; x++, j++){
-      const i = y*f*W + x*f, k = i*4;
-      const Y = (LW[0]*d[k] + LW[1]*d[k+1] + LW[2]*d[k+2])/255;
-      sm[j] = Math.min(1, Math.max(0, (Y - 0.45)/0.55))*(1 - al[i]);
-    }
+    _cineSource(sm, d, al, W, f, w, h);
     const g1 = _gauss(sm, w, h, 0.13*R/f), g2 = _gauss(sm, w, h, 0.5*R/f), g = new Float32Array(w*h);
     let gm = 1e-6; for (let j = 0; j < w*h; j++){ g[j] = 0.6*g1[j] + 0.4*g2[j]; if (g[j] > gm) gm = g[j]; }
+    _m("wide blurs");
     // the inner corona's own colour, 1.1-1.5 R, softened
     let s0 = 0, s1 = 0, s2 = 0, n = 0;
     const y0 = Math.max(0, Math.floor(cy - 1.5*R)), y1 = Math.min(H-1, Math.ceil(cy + 1.5*R));
@@ -5126,27 +5200,19 @@ function cinePass(d, P){
     let k0 = 1, k1 = 1, k2 = 1;
     if (n > 50){ const mu = Math.max((s0+s1+s2)/(3*n), 1e-6); k0 = Math.sqrt(s0/n/mu); k1 = Math.sqrt(s1/n/mu); k2 = Math.sqrt(s2/n/mu); }
     const KK = [k0, k1, k2], ch = [], bl = [];
-    for (let c = 0; c < 3; c++){ const a = new Float32Array(N); for (let i = 0; i < N; i++) a[i] = d[i*4+c]/255; ch.push(a); bl.push(_gauss(a, W, H, 0.03*R)); }
-    for (let y = 0; y < H; y++){
-      const gy = Math.min(y/f, h-1), ya = Math.floor(gy), yb = Math.min(ya+1, h-1), fy = gy - ya;
-      for (let x = 0; x < W; x++){
-        const gx = Math.min(x/f, w-1), xa = Math.floor(gx), xb = Math.min(xa+1, w-1), fx = gx - xa;
-        const gv = ((g[ya*w+xa]*(1-fx) + g[ya*w+xb]*fx)*(1-fy) + (g[yb*w+xa]*(1-fx) + g[yb*w+xb]*fx)*fy)/gm;
-        const i = y*W + x, mk = 1 - (1 - GLOW_ON_MOON)*al[i];
-        for (let c = 0; c < 3; c++){
-          const v = ch[c][i], gl = Math.min(1, Math.max(0, ga*gv*KK[c]))*mk;
-          d[i*4+c] = Math.min(1, Math.max(0, v + gl*(1 - v) + GLOW_DETAIL*gl*(v - bl[c][i])))*255;
-        }
-      }
-    }
+    _m("colour");
+    for (let c = 0; c < 3; c++){ const a = new Float32Array(N); _cineChan(a, d, N, c); ch.push(a); bl.push(_gauss(a, W, H, 0.03*R)); }
+    _m("fine blurs");
+    _cineMix(d, W, H, f, w, h, g, gm, al, ch[0], ch[1], ch[2], bl[0], bl[1], bl[2], ga, k0, k1, k2);
   }
+  _m("glow mix");
   if (ms > 0){
     // the sky's median colour beyond 3 R (2.2 R when that leaves too little)
     const hist = [new Uint32Array(256), new Uint32Array(256), new Uint32Array(256)];
     let cnt = 0;
     for (const lim of [3.0, 2.2]){
       for (let c = 0; c < 3; c++) hist[c].fill(0); cnt = 0;
-      for (let i = 0; i < N; i++){ if (rr[i]/R <= lim) continue; const k = i*4; hist[0][d[k]|0]++; hist[1][d[k+1]|0]++; hist[2][d[k+2]|0]++; cnt++; }
+      cnt = _cineSkyHist(hist[0], hist[1], hist[2], d, rr, R, lim, N);
       if (cnt >= 2000) break;
     }
     if (cnt > 500){
@@ -5154,25 +5220,14 @@ function cinePass(d, P){
       let sk = [med(hist[0]), med(hist[1]), med(hist[2])];
       let sl = Math.max(LW[0]*sk[0] + LW[1]*sk[1] + LW[2]*sk[2], 1e-6); sk = sk.map(v => Math.pow(Math.max(v/sl, 1e-3), 0.8));
       sl = Math.max(LW[0]*sk[0] + LW[1]*sk[1] + LW[2]*sk[2], 1e-6); sk = sk.map(v => v/sl);
-      for (let i = 0; i < N; i++){
-        if (!(al[i] > 0)) continue;
-        const k = i*4, r = d[k]/255, g = d[k+1]/255, b = d[k+2]/255, Ym = LW[0]*r + LW[1]*g + LW[2]*b;
-        const wv = ms*al[i]*Math.min(1, Math.max(0, 1 - Ym/0.6)); if (!(wv > 0)) continue;
-        d[k]   = Math.min(1, Math.max(0, r*(1-wv) + Ym*sk[0]*wv))*255;
-        d[k+1] = Math.min(1, Math.max(0, g*(1-wv) + Ym*sk[1]*wv))*255;
-        d[k+2] = Math.min(1, Math.max(0, b*(1-wv) + Ym*sk[2]*wv))*255;
-      }
+      _cineMoonSky(d, al, N, ms, sk[0], sk[1], sk[2]);
     }
   }
+  _m("moon in sky colour");
   if (vg > 0){
-    const hc = (H-1)/2, wc = (W-1)/2, dd = Math.hypot(H/2, W/2);
-    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++){
-      const dn = Math.hypot(y - hc, x - wc)/dd, t = Math.min(1, Math.max(0, (dn - 0.3)/0.7));
-      if (!(t > 0)) continue;
-      const v = 1 - vg*Math.pow(t, 1.6), k = (y*W + x)*4;
-      d[k] *= v; d[k+1] *= v; d[k+2] *= v;
-    }
+    _cineVignette(d, W, H, vg);
   }
+  _m("vignette");
 }
 // EMPTY DIRECTIONS (2026-11-20): filled linearly between the filled ones on
 // either side, around the circle, as render.py's np.interp(period=...). The
@@ -5289,6 +5344,34 @@ function moonMask(d, P){
     d[j] *= a; d[j+1] *= a; d[j+2] *= a;
   }
 }
+// the look's whole-picture loops, each in a small function of its own, as the
+// finish's are (2026-12-08): inside a long function they ran many times slower
+// in the Mac app. The luminances are collected into a typed array and sorted
+// as numbers: the same sorted values, so the same medians.
+function _lookEdge(EG, rr, rm, N, dt, q, dsw){
+  for (let i = 0; i < N; i++){ const e = (rr[i]-(rm[i]+dt+q-dsw))/dsw; EG[i] = e<0?0:e>1?1:e; }
+}
+function _lookRing(d, rr, EG, N, r0, r1){
+  let n = 0;
+  for (let i = 0; i < N; i++){ const r = rr[i]; if (r >= r0 && r < r1 && EG[i] > 0.999) n++; }
+  const ys = new Float64Array(n);
+  for (let i = 0, m = 0; i < N; i++){ const r = rr[i]; if (r >= r0 && r < r1 && EG[i] > 0.999){ const j = 4*i; ys[m++] = (0.2126*d[j]+0.7152*d[j+1]+0.0722*d[j+2])/255; } }
+  return ys.sort();
+}
+function _lookDisc(d, EG, N){
+  let n = 0;
+  for (let i = 0; i < N; i++) if (EG[i] <= 0) n++;
+  const ys = new Float64Array(n);
+  for (let i = 0, m = 0; i < N; i++) if (EG[i] <= 0){ const j = 4*i; ys[m++] = (0.2126*d[j]+0.7152*d[j+1]+0.0722*d[j+2])/255; }
+  return ys.sort();
+}
+function _lookHist(hist, NB, d, EG, N, k, doSh, kn){
+  for (let i = 0, j = 0; i < N; i++, j += 4){
+    const kk = 1 + (k-1)*EG[i]; let v0 = d[j]/255*kk, v1 = d[j+1]/255*kk, v2 = d[j+2]/255*kk;
+    if (doSh){ const m = Math.max(v0,v1,v2); if (m > kn){ const f = (kn + (1-kn)*Math.tanh((m-kn)/(1-kn)))/m; v0*=f; v1*=f; v2*=f; } }
+    const y = 0.2126*v0+0.7152*v1+0.0722*v2; hist[Math.min(NB, Math.max(0, Math.round(y*NB)))]++;
+  }
+}
 function _lookPrep(d, P){
   // lookPass's whole-picture numbers (2026-10-16): unchanged; the pixel loop is in _passApply
   const cl = P.coronaLevel||0, sl = P.skyLevel||0, mc = P.moonColour||0;
@@ -5296,24 +5379,19 @@ function _lookPrep(d, P){
   const DEC = GEO.decim || 4, R = GEO.R, rr = L.r, rm = L.rmask;
   const dsw = Math.max(1, (P.discSoft||12)*discSoftScale())/DEC, dt = (P.discTrim||0)/DEC;
   const N = rr.length, EG = new Float32Array(N);
-  for (let i=0;i<N;i++){ const e = (rr[i]-(rm[i]+dt+2/DEC-dsw))/dsw; EG[i] = e<0?0:e>1?1:e; }
+  _lookEdge(EG, rr, rm, N, dt, 2/DEC, dsw);
   let k = 1, kok = false;
   if (cl > 0){
-    const ys = [];
-    for (let i=0;i<N;i++){ const r = rr[i]; if (r >= 1.05*R && r < 1.15*R && EG[i] > 0.999){ const j = 4*i; ys.push((0.2126*d[j]+0.7152*d[j+1]+0.0722*d[j+2])/255); } }
-    if (ys.length > 50){ ys.sort((a,b)=>a-b); const med = ys.length % 2 ? ys[ys.length>>1] : 0.5*(ys[(ys.length>>1)-1]+ys[ys.length>>1]); if (med > 1e-4){ k = cl/med; kok = true; } }
+    const ys = _lookRing(d, rr, EG, N, 1.05*R, 1.15*R);
+    if (ys.length > 50){ const med = ys.length % 2 ? ys[ys.length>>1] : 0.5*(ys[(ys.length>>1)-1]+ys[ys.length>>1]); if (med > 1e-4){ k = cl/med; kok = true; } }
   }
   // highlight compression and contain whites act AFTER the level step (render.look)
   const hc = P.hlCompress||0, kn = 0.9-0.35*hc, doSh = kok && (k > 1 || hc > 0);
   let cwf = 1;
   const cw = P.containWhites||1;
   if (cl > 0 && cw < 0.999 && (VIEW === "composite" || VIEW === "moon")){
-    const NB = 4096, hist = new Uint32Array(NB+1); let cnt = 0;
-    for (let i=0, j=0; i<N; i++, j+=4){
-      const kk = 1 + (k-1)*EG[i]; let v0 = d[j]/255*kk, v1 = d[j+1]/255*kk, v2 = d[j+2]/255*kk;
-      if (doSh){ const m = Math.max(v0,v1,v2); if (m > kn){ const f = (kn + (1-kn)*Math.tanh((m-kn)/(1-kn)))/m; v0*=f; v1*=f; v2*=f; } }
-      const y = 0.2126*v0+0.7152*v1+0.0722*v2; hist[Math.min(NB, Math.max(0, Math.round(y*NB)))]++; cnt++;
-    }
+    const NB = 4096, hist = new Uint32Array(NB+1), cnt = N;
+    _lookHist(hist, NB, d, EG, N, k, doSh, kn);
     let acc = 0, p = 1; for (let b=0;b<=NB;b++){ acc += hist[b]; if (acc >= cnt*0.9999){ p = b/NB; break; } }
     if (p > cw && p > 0) cwf = cw/p;
   }
@@ -5321,9 +5399,8 @@ function _lookPrep(d, P){
   // the Moon's tint scales with the disc's own level (render.py: no coloured ring at the limb)
   let yd = 0;
   if (mcc){
-    const ys = [];
-    for (let i=0;i<N;i++) if (EG[i] <= 0){ const j = 4*i; ys.push((0.2126*d[j]+0.7152*d[j+1]+0.0722*d[j+2])/255); }
-    if (ys.length > 20){ ys.sort((a,b)=>a-b); yd = ys.length % 2 ? ys[ys.length>>1] : 0.5*(ys[(ys.length>>1)-1]+ys[ys.length>>1]); }
+    const ys = _lookDisc(d, EG, N);
+    if (ys.length > 20) yd = ys.length % 2 ? ys[ys.length>>1] : 0.5*(ys[(ys.length>>1)-1]+ys[ys.length>>1]);
   }
   return {k, doSh, kn, cwf, sl, sc, mcc, yd, DEC, dt, dsw};
 }
@@ -8075,15 +8152,14 @@ var GAL_RENDER = false;
 
 // RENDER SCHEDULING (2026-12-08). One render per animation frame at most.
 // While a control is being moved (input in the last 150 ms) the frame is
-// drawn at full size if the machine does that in about a thirtieth of a
-// second; if not, as a draft on the small set (renderNow), at the largest
+// drawn at full size if the machine does that in 40 ms; if not, as a draft on the small set (renderNow), at the largest
 // size that does: a half, a third or a quarter each way. What a full picture
 // costs is measured, separately for a control that needs stage A again and for
 // one that does not (tone, look, glow: much cheaper), and what a draft costs is
 // measured too and corrects the choice. The full picture follows 180 ms after
 // the last move.
 let raf = null, _lastInput = 0, _fullMs = 0, _fullTimer = null;
-const RSPEED = {A: 0, B: 0, d: {}, target: 33};
+const RSPEED = {A: 0, B: 0, d: {}, target: 40};      // ms: full size up to this, a draft up to a quarter more
 function noteInput(){ _lastInput = performance.now(); }
 function draftStepFor(needA){
   const full = (needA ? RSPEED.A : RSPEED.B) || _fullMs;
@@ -8132,7 +8208,8 @@ function renderStatsSoon(){ if (RT.said) return; clearTimeout(_rsT); _rsT = setT
 function renderStats(){
   if (RT.said || !RT.full || !GEO) return;
   RT.said = true;
-  const f = T => ["stages", "look", "glow", "finish", "overlays", "draw"].map(k => k + " " + Math.round(T[k] || 0)).join(", ");
+  const f = T => ["stages", "look", "glow", "finish", "overlays", "draw"].map(k => k + " " + Math.round(T[k] || 0)
+    + (k === "finish" && T.cine ? " [" + Object.keys(T.cine).filter(q => T.cine[q] >= 0.5).map(q => q + " " + Math.round(T.cine[q])).join(", ") + "]" : "")).join(", ");
   let m = `preview: ${GEO.W} x ${GEO.H} px, ${POOL.ok ? POOL.why : "one thread"}; full picture ${Math.round(RT.full.total)} ms (${f(RT.full)})`;
   if (RT.draft) m += `; while a control moves ${Math.round(RT.draft.total)} ms at 1/${RT.draft.DS} size (${f(RT.draft)})`;
   else m += "; shown at full size while a control moves";

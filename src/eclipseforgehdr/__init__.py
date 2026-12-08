@@ -1,4 +1,4 @@
-__version__ = "0.35.1"
+__version__ = "0.35.2"
 
 # 0.23.3 changes the SHARED PEDESTAL for any file whose header reports no black
 # level (every FITS, normally): fits.py stops reading OFFSET as one, and the fit
@@ -394,9 +394,9 @@ CACHE_FAMILIES = (
     # data), for frames outside totality (left out), for links between the
     # exposures (checked against their Moons) and for frames a registering
     # program already placed (no longer moved). Its own family: one re-stack
-    # per folder. 0.35.1 changes only the page (preview speed, arrow keys,
-    # text selection in the app): same stack, caches reused.
-    frozenset({"0.35.0", "0.35.1"}),
+    # per folder. 0.35.1 and 0.35.2 change only the page (preview speed, arrow
+    # keys, text selection in the app): same stack, caches reused.
+    frozenset({"0.35.0", "0.35.1", "0.35.2"}),
 
 )
 
